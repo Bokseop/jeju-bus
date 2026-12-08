@@ -71,6 +71,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   updateClock();
   setInterval(updateClock, 15000);
 
+  if (typeof detectAndInitBackend === "function") {
+    await detectAndInitBackend();
+  }
   await Promise.all([loadMeta(), loadGuide(), loadSchedulesList()]);
   renderMapTab();
   renderTimetableCategoryChips();
@@ -88,7 +91,11 @@ function updateClock() {
 }
 
 async function apiGet(url) {
-  const res = await fetch(url);
+  if (typeof CLIENT_ENGINE !== "undefined" && CLIENT_ENGINE.isStatic) {
+    return staticApiRouter(url);
+  }
+  const base = (typeof CLIENT_ENGINE !== "undefined" && CLIENT_ENGINE.proxyBase) ? CLIENT_ENGINE.proxyBase : "";
+  const res = await fetch(base + url);
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `API 오류 (${res.status})`);
@@ -100,9 +107,17 @@ async function loadMeta() {
   try {
     STATE.meta = await apiGet("/api/meta");
     const m = STATE.meta;
+    const isStatic = typeof CLIENT_ENGINE !== "undefined" && CLIENT_ENGINE.isStatic;
     document.getElementById("metaSummary").textContent =
-      `노선 ${m.routeCount.toLocaleString()}개 · 정류장 ${m.stationCount.toLocaleString()}개 · 실시간 API 연동`;
+      `노선 ${m.routeCount.toLocaleString()}개 · 정류장 ${m.stationCount.toLocaleString()}개 · ${isStatic ? "웹 배포 모드" : "실시간 API 연동"}`;
     document.getElementById("ttGroupCount").textContent = m.scheduleGroupCount || 220;
+    if (isStatic) {
+      const btn = document.getElementById("btnSync");
+      if (btn) {
+        btn.title = "실시간 버스위치용 API 서버 URL 연결";
+        btn.innerHTML = `<span class="sync-dot" style="background:#0284c7"></span><span class="sync-label">실시간 서버 연결</span>`;
+      }
+    }
   } catch (e) {
     document.getElementById("metaSummary").textContent = "데이터 연결 확인 필요";
   }
@@ -135,6 +150,20 @@ async function loadSchedulesList() {
 }
 
 async function syncBisData() {
+  if (typeof CLIENT_ENGINE !== "undefined" && CLIENT_ENGINE.isStatic) {
+    const cur = CLIENT_ENGINE.proxyBase || "";
+    const entered = window.prompt(
+      "실시간 버스 GPS 서버(Render/Cloudflare/로컬 FastAPI) 주소를 입력하면 GitHub Pages에서도 실시간 버스위치가 연동됩니다.\n(비우고 확인 시 정적 웹 모드 유지)",
+      cur
+    );
+    if (entered === null) return;
+    const clean = entered.trim().replace(/\/+$/, "");
+    CLIENT_ENGINE.proxyBase = clean;
+    if (clean) localStorage.setItem("jejubus_proxy_url", clean);
+    else localStorage.removeItem("jejubus_proxy_url");
+    window.location.reload();
+    return;
+  }
   const btn = document.getElementById("btnSync");
   const orig = btn.innerHTML;
   btn.disabled = true;
@@ -580,17 +609,30 @@ function renderRouteDetailPanel(isRealtimeFocus) {
     </div>
 
     <div class="live-banner">
-      <div class="live-banner-left">
-        <span class="pulse-dot" style="background:${rt.count > 0 ? "#22c55e" : "#94a3b8"}"></span>
-        <div>
-          <strong>실시간 운행 ${rt.count}대</strong>
-          <div style="font-size:11px;opacity:0.8;">${rt.updatedAt} 갱신 · ${STATE.realtimeAuto ? "15초 자동갱신 ON" : "자동갱신 OFF"}</div>
+      ${rt.staticMode ? `
+        <div class="live-banner-left">
+          <span class="pulse-dot" style="background:#38bdf8"></span>
+          <div>
+            <strong>정적 웹 모드 (GitHub Pages)</strong>
+            <div style="font-size:11px;opacity:0.85;">실시간 GPS는 공식 BIS 또는 백엔드 서버 연결 시 활성화</div>
+          </div>
         </div>
-      </div>
-      <div style="display:flex;gap:5px;">
-        <button class="icon-btn" style="padding:4px 8px;font-size:11px;" onclick="refreshRealtimeNow()">↻ 새로고침</button>
-        <button class="icon-btn" style="padding:4px 8px;font-size:11px;" onclick="toggleRealtimeAuto()">${STATE.realtimeAuto ? "⏸" : "▶"}</button>
-      </div>
+        <div style="display:flex;gap:5px;flex-shrink:0;">
+          <a class="icon-btn primary" style="padding:4px 8px;font-size:11px;text-decoration:none;" href="https://bus.jeju.go.kr/search/realTimeBusLocation" target="_blank" rel="noopener">공식 실시간↗</a>
+        </div>
+      ` : `
+        <div class="live-banner-left">
+          <span class="pulse-dot" style="background:${rt.count > 0 ? "#22c55e" : "#94a3b8"}"></span>
+          <div>
+            <strong>실시간 운행 ${rt.count}대</strong>
+            <div style="font-size:11px;opacity:0.8;">${rt.updatedAt} 갱신 · ${STATE.realtimeAuto ? "15초 자동갱신 ON" : "자동갱신 OFF"}</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:5px;">
+          <button class="icon-btn" style="padding:4px 8px;font-size:11px;" onclick="refreshRealtimeNow()">↻ 새로고침</button>
+          <button class="icon-btn" style="padding:4px 8px;font-size:11px;" onclick="toggleRealtimeAuto()">${STATE.realtimeAuto ? "⏸" : "▶"}</button>
+        </div>
+      `}
     </div>
 
     ${d.siblings.length > 1 ? `

@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>제주버스 스마트 통합안내 — 실시간 위치 · 노선 · 시간표 · 길찾기</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- TOP HEADER -->
+  <header class="app-header">
+    <div class="brand" onclick="switchView('map')">
+      <div class="brand-icon">🚌</div>
+      <div class="brand-text">
+        <h1>제주버스 스마트 안내</h1>
+        <span id="metaSummary">제주 BIS 공식 API 실시간 연동 중...</span>
+      </div>
+    </div>
+
+    <nav class="desktop-nav" aria-label="주 메뉴">
+      <button class="nav-btn active" data-view="map" onclick="switchView('map')">🗺️ 지도·검색</button>
+      <button class="nav-btn" data-view="routes" onclick="switchView('routes')">📖 전체노선·책자</button>
+      <button class="nav-btn" data-view="timetable" onclick="switchView('timetable')">🕒 버스 시간표</button>
+      <button class="nav-btn" data-view="companies" onclick="switchView('companies')">🏢 운수업체</button>
+      <button class="nav-btn" data-view="favorites" onclick="switchView('favorites')">⭐ 즐겨찾기</button>
+    </nav>
+
+    <div class="header-actions">
+      <button class="sync-pill" id="btnSync" onclick="syncBisData()" title="제주 BIS 공식 API에서 전체 노선·정류장 재동기화">
+        <span class="sync-dot"></span>
+        <span class="sync-label">BIS 동기화</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT -->
+  <main class="app-main">
+    <!-- 1. MAP & SEARCH WORKSPACE -->
+    <section id="view-map" class="view-section map-workspace active">
+      <aside class="side-panel" id="sidePanel">
+        <div class="sub-tabs" role="tablist">
+          <button class="sub-tab active" data-sub="line" onclick="switchMapTab('line')">🚌 노선</button>
+          <button class="sub-tab" data-sub="station" onclick="switchMapTab('station')">📍 정류소</button>
+          <button class="sub-tab" data-sub="trip" onclick="switchMapTab('trip')">🧭 출도착</button>
+          <button class="sub-tab" data-sub="realtime" onclick="switchMapTab('realtime')">📡 실시간</button>
+        </div>
+
+        <div class="panel-body" id="mapPanelBody">
+          <!-- Dynamically rendered per sub-tab -->
+        </div>
+      </aside>
+
+      <div class="map-wrap">
+        <div id="map"></div>
+        <div class="map-floating-controls">
+          <button class="map-ctrl-btn" onclick="locateUser()" title="내 위치 주변 정류소 찾기">📍 내 주변</button>
+          <button class="map-ctrl-btn active" id="btnToggleStops" onclick="toggleMapStops()" title="지도 위 정류소 표시/숨김">🚏 정류소</button>
+          <button class="map-ctrl-btn" onclick="resetJejuView()" title="제주 전도 보기">🏝️ 제주전체</button>
+        </div>
+        <div class="map-status-toast" id="mapToast"></div>
+      </div>
+
+      <button class="mobile-map-toggle" id="mobileMapToggle" onclick="toggleMobileMap()">
+        🗺️ 지도 보기
+      </button>
+    </section>
+
+    <!-- 2. FULL ROUTES & DIGITAL ROUTE BOOKLET -->
+    <section id="view-routes" class="view-section">
+      <div class="page-scroll">
+        <div class="page-container">
+          <div class="page-hero">
+            <div>
+              <h2>📖 제주버스 전체노선 · 디지털 노선책자</h2>
+              <p>불편한 엑셀·PDF 다운로드 없이 제주 전 노선, 정류장, 요금·환승 정보를 한눈에 검색하세요.</p>
+            </div>
+            <div class="stat-badges" id="routesHeroStats"></div>
+          </div>
+
+          <div class="chip-row wrap" style="margin-bottom:14px;">
+            <button class="pill active" data-rmode="bis" onclick="setRoutesMode('bis')">🚌 BIS 전체노선 (실시간 연동)</button>
+            <button class="pill" data-rmode="booklet" onclick="setRoutesMode('booklet')">📚 노선책자 분류표</button>
+            <button class="pill" data-rmode="fares" onclick="setRoutesMode('fares')">💳 요금·환승·할인 안내</button>
+            <a class="pill" id="officialBookletLink" href="https://bus.jeju.go.kr/publicTrafficInformation/downloadBook/line" target="_blank" rel="noopener" style="text-decoration:none;border-color:#ff6b00;color:#e05a00;">⬇️ 공식 노선책자 PDF</a>
+          </div>
+
+          <div id="routesPageContent"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. SMART NO-EXCEL TIMETABLE VIEWER -->
+    <section id="view-timetable" class="view-section">
+      <div class="page-scroll">
+        <div class="page-container">
+          <div class="page-hero">
+            <div>
+              <h2>🕒 제주버스 스마트 시간표 (엑셀 없이 바로보기)</h2>
+              <p>공식 시간표 엑셀을 자동 분석해 모바일에서도 보기 편한 정류장별 출발시간과 다음 버스 카운트다운을 제공합니다.</p>
+            </div>
+            <div class="stat-badges">
+              <div class="stat-badge"><strong id="ttGroupCount">220</strong><span>시간표 노선군</span></div>
+              <div class="stat-badge"><strong id="liveClock">--:--</strong><span>현재 제주시각</span></div>
+            </div>
+          </div>
+
+          <div class="chip-row" id="ttCategoryChips"></div>
+
+          <div class="timetable-layout">
+            <div class="tt-sidebar">
+              <div class="search-box" style="margin-bottom:8px;">
+                <input type="text" class="search-input" id="ttSearchInput" placeholder="노선번호 검색 (예: 101, 201, 360, 600, 810)" oninput="renderTimetableSidebar()" />
+              </div>
+              <div class="tt-list" id="ttRouteList"></div>
+            </div>
+
+            <div class="tt-viewer" id="ttViewer">
+              <div class="empty-state">
+                <div class="emoji">🕒</div>
+                <strong>노선을 선택하면 엑셀 없이 바로 시간표가 표시됩니다</strong>
+                <p>왼쪽(모바일은 위)에서 급행·간선·지선·리무진·심야 노선을 선택해 보세요.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. BUS COMPANIES DIRECTORY -->
+    <section id="view-companies" class="view-section">
+      <div class="page-scroll">
+        <div class="page-container">
+          <div class="page-hero">
+            <div>
+              <h2>🏢 제주 운수업체별 버스노선 현황</h2>
+              <p>운수업체 연락처(모바일 바로 전화)와 담당 노선을 확인하고, 노선번호를 눌러 지도·실시간 위치·시간표로 바로 이동하세요.</p>
+            </div>
+            <div class="stat-badges">
+              <div class="stat-badge"><strong id="compCountBadge">11</strong><span>운수업체·공영버스</span></div>
+            </div>
+          </div>
+
+          <div class="search-box" style="max-width:440px;margin-bottom:14px;">
+            <input type="text" class="search-input" id="compSearchInput" placeholder="업체명 또는 노선번호 검색 (예: 삼영교통, 360, 101)" oninput="renderCompaniesView()" />
+          </div>
+
+          <div class="grid-cards" id="companiesGrid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. FAVORITES -->
+    <section id="view-favorites" class="view-section">
+      <div class="page-scroll">
+        <div class="page-container">
+          <div class="page-hero">
+            <div>
+              <h2>⭐ 내 즐겨찾기 노선 · 정류소</h2>
+              <p>자주 이용하는 출퇴근·통학 노선과 정류소를 저장해 한 번의 탭으로 실시간 도착과 버스 위치를 확인하세요.</p>
+            </div>
+          </div>
+          <div id="favoritesContent"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MOBILE BOTTOM NAVIGATION -->
+  <nav class="mobile-bottom-nav" aria-label="모바일 하단 메뉴">
+    <button class="m-nav-btn active" data-view="map" onclick="switchView('map')"><span class="ico">🗺️</span><span>지도·검색</span></button>
+    <button class="m-nav-btn" data-view="routes" onclick="switchView('routes')"><span class="ico">📖</span><span>전체노선</span></button>
+    <button class="m-nav-btn" data-view="timetable" onclick="switchView('timetable')"><span class="ico">🕒</span><span>시간표</span></button>
+    <button class="m-nav-btn" data-view="companies" onclick="switchView('companies')"><span class="ico">🏢</span><span>운수업체</span></button>
+    <button class="m-nav-btn" data-view="favorites" onclick="switchView('favorites')"><span class="ico">⭐</span><span>즐겨찾기</span></button>
+  </nav>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="./client_engine.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+name: Sync Jeju BIS Data & Rebuild Pages
+
+on:
+  schedule:
+    # 매주 월요일 05:00 KST (UTC Sunday 20:00) 자동 최신화
+    - cron: "0 20 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Sync Jeju BIS OpenAPI & rebuild static docs
+        run: |
+          python sync_jeju_data.py
+          python build_static_site.py
+
+      - name: Commit and push updated BIS data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/ docs/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: 제주 BIS 노선·정류장·시간표 자동 동기화 ($(date +'%Y-%m-%d'))"
+            git push
+          fi

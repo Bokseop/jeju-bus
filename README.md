@@ -1,5 +1,7 @@
 # 🚌 제주버스 스마트 통합안내 (Jeju Bus Smart Portal)
 
+> 🌐 **웹 바로 접속 (모바일·PC 지원):** **https://bokseop.github.io/jeju-bus/**
+
 제주특별자치도 버스정보시스템(`bus.jeju.go.kr` / `busopen.jeju.go.kr`)의 **공식 API를 전면 연동**하여, 불편한 엑셀 시간표 다운로드와 노선 PDF 조회를 **모바일·PC 반응형 웹 UI**로 전면 개편한 통합 대중교통 안내 웹앱입니다.
 
 ---
