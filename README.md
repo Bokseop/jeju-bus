@@ -27,7 +27,11 @@
 
 ---
 
-## 🔌 연동된 공식 제주 BIS API
+## 🔌 데이터 출처 및 연동된 공식 API
+- **제주특별자치도 버스정보시스템 (BIS):** https://bus.jeju.go.kr (`busopen.jeju.go.kr`) — 전체 노선·정류소·도로 형상·운행시간표·요금·운수업체 현황
+- **국토교통부 국가대중교통정보센터 (TAGO) · 공공데이터포털:** https://www.data.go.kr — 실시간 버스 GPS 위치정보(`BusLcInfoInqireService`) · 정류소 실시간 도착예정정보(`ArvlInfoInqireService`, 제주도 `cityCode=39`)
+- **OpenStreetMap:** https://www.openstreetmap.org — 배경 지도 타일
+
 | 데이터 | 공식 엔드포인트 |
 | :--- | :--- |
 | 전체 정류소 + GPS | `http://busopen.jeju.go.kr/OpenAPI/service/bis/Station` |

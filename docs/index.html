@@ -6,7 +6,7 @@
   <title>제주버스 스마트 통합안내 — 실시간 위치 · 노선 · 시간표 · 길찾기</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="./styles.css?v=20261208195757" />
+  <link rel="stylesheet" href="./styles.css?v=20261208200335" />
 </head>
 <body>
   <!-- TOP HEADER -->
@@ -50,6 +50,13 @@
         <div class="panel-body" id="mapPanelBody">
           <!-- Dynamically rendered per sub-tab -->
         </div>
+
+        <div class="panel-source-footer">
+          <strong>출처:</strong>
+          <a href="https://bus.jeju.go.kr" target="_blank" rel="noopener">제주특별자치도 버스정보시스템(BIS)</a> ·
+          <a href="https://www.data.go.kr" target="_blank" rel="noopener">국토교통부 국가대중교통정보센터(TAGO)·공공데이터포털</a> ·
+          <a href="https://www.openstreetmap.org" target="_blank" rel="noopener">OpenStreetMap</a>
+        </div>
       </aside>
 
       <div class="map-wrap">
@@ -87,6 +94,12 @@
           </div>
 
           <div id="routesPageContent"></div>
+          <footer class="page-source-footer">
+            <strong>데이터 출처 및 제공기관</strong><br/>
+            · 노선·정류소·도로 형상·운행시간표·요금·운수업체: <a href="https://bus.jeju.go.kr" target="_blank" rel="noopener">제주특별자치도 버스정보시스템(BIS)</a><br/>
+            · 실시간 버스위치·정류소 도착예정정보: <a href="https://www.data.go.kr" target="_blank" rel="noopener">국토교통부 국가대중교통정보센터(TAGO) · 공공데이터포털</a><br/>
+            · 배경 지도: <a href="https://www.openstreetmap.org" target="_blank" rel="noopener">OpenStreetMap</a>
+          </footer>
         </div>
       </div>
     </section>
@@ -124,6 +137,11 @@
               </div>
             </div>
           </div>
+          <footer class="page-source-footer">
+            <strong>데이터 출처:</strong>
+            <a href="https://bus.jeju.go.kr" target="_blank" rel="noopener">제주특별자치도 버스정보시스템(BIS)</a> 공식 운행시간표 ·
+            <a href="https://www.data.go.kr" target="_blank" rel="noopener">국토교통부 국가대중교통정보센터(TAGO) · 공공데이터포털</a>
+          </footer>
         </div>
       </div>
     </section>
@@ -147,6 +165,11 @@
           </div>
 
           <div class="grid-cards" id="companiesGrid"></div>
+          <footer class="page-source-footer">
+            <strong>데이터 출처:</strong>
+            <a href="https://bus.jeju.go.kr" target="_blank" rel="noopener">제주특별자치도 버스정보시스템(BIS)</a> 운수업체별 버스노선 현황 ·
+            <a href="https://www.data.go.kr" target="_blank" rel="noopener">국토교통부 국가대중교통정보센터(TAGO) · 공공데이터포털</a>
+          </footer>
         </div>
       </div>
     </section>
@@ -162,6 +185,12 @@
             </div>
           </div>
           <div id="favoritesContent"></div>
+          <footer class="page-source-footer">
+            <strong>데이터 출처:</strong>
+            <a href="https://bus.jeju.go.kr" target="_blank" rel="noopener">제주특별자치도 버스정보시스템(BIS)</a> ·
+            <a href="https://www.data.go.kr" target="_blank" rel="noopener">국토교통부 국가대중교통정보센터(TAGO) · 공공데이터포털</a> ·
+            <a href="https://www.openstreetmap.org" target="_blank" rel="noopener">OpenStreetMap</a>
+          </footer>
         </div>
       </div>
     </section>
@@ -201,7 +230,7 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="./client_engine.js?v=20261208195757"></script>
-  <script src="./app.js?v=20261208195757"></script>
+  <script src="./client_engine.js?v=20261208200335"></script>
+  <script src="./app.js?v=20261208200335"></script>
 </body>
 </html>

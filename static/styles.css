@@ -238,6 +238,44 @@ button, input, select {
   overscroll-behavior: contain;
 }
 
+.panel-source-footer {
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-soft);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.panel-source-footer a,
+.page-source-footer a {
+  color: var(--text-sub);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.panel-source-footer a:hover,
+.page-source-footer a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.page-source-footer {
+  margin-top: 28px;
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+
+.page-source-footer strong {
+  color: var(--text-sub);
+}
+
 .search-box {
   position: relative;
   display: flex;

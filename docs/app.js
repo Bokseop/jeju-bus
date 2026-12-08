@@ -241,7 +241,7 @@ function initMap() {
   });
 
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    attribution: "&copy; OpenStreetMap · 제주특별자치도 BIS",
+    attribution: "&copy; OpenStreetMap · 제주특별자치도 BIS · 국토교통부 TAGO(공공데이터포털)",
     maxZoom: 19,
   }).addTo(map);
 
