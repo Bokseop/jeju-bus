@@ -108,18 +108,18 @@ async function loadMeta() {
     STATE.meta = await apiGet("/api/meta");
     const m = STATE.meta;
     const isStatic = typeof CLIENT_ENGINE !== "undefined" && CLIENT_ENGINE.isStatic;
-    const hasGas = typeof CLIENT_ENGINE !== "undefined" && Boolean(CLIENT_ENGINE.gasUrl);
-    const modeLabel = !isStatic ? "실시간 API 연동" : hasGas ? "실시간 GAS 연동됨" : "웹 배포 모드";
+    const hasLive = typeof CLIENT_ENGINE !== "undefined" && CLIENT_ENGINE.hasLiveRealtime();
+    const modeLabel = !isStatic ? "실시간 BIS 연동" : hasLive ? "실시간 TAGO API 연동" : "웹 배포 모드";
     document.getElementById("metaSummary").textContent =
       `노선 ${m.routeCount.toLocaleString()}개 · 정류장 ${m.stationCount.toLocaleString()}개 · ${modeLabel}`;
     document.getElementById("ttGroupCount").textContent = m.scheduleGroupCount || 220;
     if (isStatic) {
       const btn = document.getElementById("btnSync");
       if (btn) {
-        btn.title = "Google Apps Script 실시간 버스 GPS 연결 설정";
-        btn.innerHTML = hasGas
-          ? `<span class="sync-dot" style="background:#16a34a"></span><span class="sync-label">실시간 연결됨</span>`
-          : `<span class="sync-dot" style="background:#0284c7"></span><span class="sync-label">⚡ 실시간 연결</span>`;
+        btn.title = "실시간 버스 API(TAGO) 설정";
+        btn.innerHTML = hasLive
+          ? `<span class="sync-dot" style="background:#16a34a"></span><span class="sync-label">실시간 연동됨</span>`
+          : `<span class="sync-dot" style="background:#0284c7"></span><span class="sync-label">⚡ 실시간 설정</span>`;
       }
     }
   } catch (e) {
@@ -1993,8 +1993,10 @@ function openGasModal() {
   const input = document.getElementById("gasUrlInput");
   const status = document.getElementById("gasStatusMsg");
   if (!modal) return;
-  input.value = (typeof CLIENT_ENGINE !== "undefined" && CLIENT_ENGINE.gasUrl) ? CLIENT_ENGINE.gasUrl : "";
-  status.textContent = input.value ? "✅ 현재 Google Apps Script 실시간 프록시가 연결되어 있습니다." : "";
+  input.value = localStorage.getItem("jejubus_tago_key") || "";
+  status.textContent = CLIENT_ENGINE.tagoKey
+    ? "✅ 국토교통부 TAGO 제주 실시간 버스위치·도착 API가 활성화되어 있습니다."
+    : "";
   status.style.color = "#15803d";
   modal.classList.add("open");
 }
@@ -2003,79 +2005,40 @@ function closeGasModal() {
   document.getElementById("gasModalBackdrop")?.classList.remove("open");
 }
 
-async function copyGasScriptCode() {
-  try {
-    await navigator.clipboard.writeText(GAS_CODE_TEMPLATE);
-    const st = document.getElementById("gasStatusMsg");
-    if (st) {
-      st.textContent = "📋 Code.gs 전체 코드가 복사되었습니다! script.google.com에 붙여넣어 배포하세요.";
-      st.style.color = "#0284c7";
-    }
-    showToast("Code.gs 복사 완료!");
-  } catch (_) {
-    window.prompt("아래 코드를 복사하세요:", GAS_CODE_TEMPLATE);
-  }
-}
-
-async function saveAndTestGasUrl() {
+async function saveAndTestTagoKey() {
   const input = document.getElementById("gasUrlInput");
   const st = document.getElementById("gasStatusMsg");
-  const url = (input?.value || "").trim();
-  if (!url || !url.startsWith("https://script.google.com/macros/s/")) {
-    st.textContent = "⚠️ https://script.google.com/macros/s/.../exec 형식의 웹 앱 URL을 입력해 주세요.";
-    st.style.color = "#dc2626";
-    return;
-  }
-  st.textContent = "⏳ Google Apps Script 연결 테스트 중...";
+  const entered = (input?.value || "").trim();
+  const keyToUse = entered || DEFAULT_TAGO_KEY;
+  st.textContent = "⏳ TAGO 제주 실시간 API 연결 확인 중...";
   st.style.color = "#475569";
   try {
-    const sep = url.includes("?") ? "&" : "?";
-    const res = await fetch(`${url}${sep}action=ping`, { redirect: "follow" });
-    const data = await res.json();
-    if (!data || !data.ok) throw new Error("응답 오류");
-    CLIENT_ENGINE.gasUrl = url;
-    localStorage.setItem("jejubus_gas_url", url);
-    st.textContent = "✅ 연결 성공! 실시간 버스 GPS와 정류소 도착정보가 활성화되었습니다.";
+    const prev = CLIENT_ENGINE.tagoKey;
+    CLIENT_ENGINE.tagoKey = keyToUse;
+    await _fetchTago("BusLcInfoInqireService/getRouteAcctoBusLcList", { routeId: "JEB405410111" });
+    if (entered) localStorage.setItem("jejubus_tago_key", entered);
+    else localStorage.removeItem("jejubus_tago_key");
+    st.textContent = "✅ TAGO 제주 실시간 버스 API 정상 연결 확인!";
     st.style.color = "#15803d";
     await loadMeta();
     if (STATE.selectedRouteId) openRouteDetail(STATE.selectedRouteId, STATE.mapTab === "realtime");
     else if (STATE.selectedStationId) openStationDetail(STATE.selectedStationId, true);
-    showToast("실시간 버스 GPS가 연결되었습니다!");
-    setTimeout(closeGasModal, 1000);
+    showToast("실시간 TAGO API 연결 확인!");
+    setTimeout(closeGasModal, 900);
   } catch (e) {
-    st.textContent = "❌ 연결 실패: 배포 시 '액세스 권한이 있는 사용자: 모든 사용자'로 설정했는지 확인해 주세요.";
+    st.textContent = `❌ 연결 실패: ${e.message}`;
     st.style.color = "#dc2626";
   }
 }
 
-async function copyShareableGasLink() {
-  const url = (document.getElementById("gasUrlInput")?.value || CLIENT_ENGINE.gasUrl || "").trim();
-  if (!url) {
-    showToast("먼저 웹 앱 URL을 입력해 주세요.");
-    return;
-  }
-  const shareUrl = `${window.location.origin}${window.location.pathname}?gas=${encodeURIComponent(url)}`;
-  try {
-    await navigator.clipboard.writeText(shareUrl);
-    const st = document.getElementById("gasStatusMsg");
-    if (st) {
-      st.textContent = "📱 모바일 공유 링크가 복사되었습니다! 이 링크로 접속하면 설정 없이 바로 실시간 연동됩니다.";
-      st.style.color = "#0284c7";
-    }
-    showToast("공유 링크 복사 완료!");
-  } catch (_) {
-    window.prompt("공유 링크:", shareUrl);
-  }
-}
-
-function clearGasUrl() {
-  CLIENT_ENGINE.gasUrl = "";
-  localStorage.removeItem("jejubus_gas_url");
+function resetTagoKey() {
+  localStorage.removeItem("jejubus_tago_key");
+  CLIENT_ENGINE.tagoKey = DEFAULT_TAGO_KEY;
   document.getElementById("gasUrlInput").value = "";
   const st = document.getElementById("gasStatusMsg");
   if (st) {
-    st.textContent = "연결이 해제되었습니다.";
-    st.style.color = "#64748b";
+    st.textContent = "✅ 기본 TAGO 실시간 API로 복원되었습니다.";
+    st.style.color = "#15803d";
   }
   loadMeta();
 }

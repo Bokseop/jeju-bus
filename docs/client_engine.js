@@ -6,15 +6,16 @@
    instant pre-parsed JSON timetables.
    ========================================================== */
 
-// 기본 Google Apps Script 웹앱 URL (배포 후 여기에 넣으면 모든 접속자에게 자동 적용)
-const DEFAULT_GAS_URL = "";
+// 국토교통부 TAGO 전국 대중교통 API (제주도 cityCode=39, HTTPS+CORS 공식 지원)
+const DEFAULT_TAGO_KEY = "XlyI1ZUorKJlvqxJzC2Tx29BByhZ4nJmLsYIp%2B7ssbtqCsnmXoOXBULTaypZ10C%2FmFx5FWCYWESSmUtyx2NaDQ%3D%3D";
+const TAGO_CITY_CODE = "39";
 
 const CLIENT_ENGINE = {
   ready: false,
   loadingPromise: null,
   isStatic: false,
   proxyBase: (localStorage.getItem("jejubus_proxy_url") || "").replace(/\/+$/, ""),
-  gasUrl: (localStorage.getItem("jejubus_gas_url") || DEFAULT_GAS_URL).trim(),
+  tagoKey: (localStorage.getItem("jejubus_tago_key") || DEFAULT_TAGO_KEY).trim(),
   polylineCache: {},
   meta: null,
   stations: {},
@@ -30,37 +31,48 @@ const CLIENT_ENGINE = {
   routeScheduleMap: {},
   spatialGrid: {},
   hasLiveRealtime() {
-    return !this.isStatic || Boolean(this.gasUrl) || Boolean(this.proxyBase);
+    return !this.isStatic || Boolean(this.tagoKey) || Boolean(this.proxyBase);
   },
 };
 
-// Allow passing ?gas=https://script.google.com/macros/s/.../exec or ?api=... in URL
+// Allow passing ?key=... or ?api=... in URL
 (() => {
   const sp = new URLSearchParams(window.location.search);
-  const gasParam = sp.get("gas");
-  if (gasParam) {
-    CLIENT_ENGINE.gasUrl = gasParam.trim();
-    localStorage.setItem("jejubus_gas_url", CLIENT_ENGINE.gasUrl);
+  const keyParam = sp.get("key") || sp.get("tagoKey");
+  if (keyParam) {
+    CLIENT_ENGINE.tagoKey = keyParam.trim();
+    localStorage.setItem("jejubus_tago_key", CLIENT_ENGINE.tagoKey);
   }
   const apiParam = sp.get("api");
   if (apiParam) {
-    if (apiParam.includes("script.google.com")) {
-      CLIENT_ENGINE.gasUrl = apiParam.trim();
-      localStorage.setItem("jejubus_gas_url", CLIENT_ENGINE.gasUrl);
-    } else {
-      CLIENT_ENGINE.proxyBase = apiParam.replace(/\/+$/, "");
-      localStorage.setItem("jejubus_proxy_url", CLIENT_ENGINE.proxyBase);
-    }
+    CLIENT_ENGINE.proxyBase = apiParam.replace(/\/+$/, "");
+    localStorage.setItem("jejubus_proxy_url", CLIENT_ENGINE.proxyBase);
   }
 })();
 
-async function _fetchGas(params) {
-  if (!CLIENT_ENGINE.gasUrl) return null;
-  const qs = new URLSearchParams(params).toString();
-  const sep = CLIENT_ENGINE.gasUrl.includes("?") ? "&" : "?";
-  const res = await fetch(`${CLIENT_ENGINE.gasUrl}${sep}${qs}`, { redirect: "follow" });
-  if (!res.ok) throw new Error(`GAS HTTP ${res.status}`);
-  return res.json();
+function _encodeTagoKey(k) {
+  // If already URL-encoded (contains %2B, %2F, %3D), keep as-is; else encodeURIComponent
+  return /%[0-9A-Fa-f]{2}/.test(k) ? k : encodeURIComponent(k);
+}
+
+function _asList(item) {
+  if (!item) return [];
+  return Array.isArray(item) ? item : [item];
+}
+
+async function _fetchTago(servicePath, params) {
+  if (!CLIENT_ENGINE.tagoKey) return null;
+  const encKey = _encodeTagoKey(CLIENT_ENGINE.tagoKey);
+  const extra = new URLSearchParams({ cityCode: TAGO_CITY_CODE, numOfRows: "60", _type: "json", ...params }).toString();
+  const url = `https://apis.data.go.kr/1613000/${servicePath}?serviceKey=${encKey}&${extra}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`TAGO HTTP ${res.status}`);
+  const data = await res.json();
+  const header = data?.response?.header;
+  if (header && header.resultCode !== "00") {
+    throw new Error(header.resultMsg || `TAGO error ${header.resultCode}`);
+  }
+  return _asList(data?.response?.body?.items?.item);
 }
 
 function _haversineM(lat1, lng1, lat2, lng2) {
@@ -346,16 +358,6 @@ async function staticApiRouter(urlStr) {
   if (m) {
     const rid = m[1];
     if (CLIENT_ENGINE.polylineCache[rid]) return CLIENT_ENGINE.polylineCache[rid];
-    if (CLIENT_ENGINE.gasUrl) {
-      try {
-        const g = await _fetchGas({ action: "polyline", lineId: rid });
-        if (g && g.ok && Array.isArray(g.points) && g.points.length >= 2) {
-          const out = { routeId: rid, source: "gas_jeju_bis", count: g.points.length, points: g.points };
-          CLIENT_ENGINE.polylineCache[rid] = out;
-          return out;
-        }
-      } catch (_) {}
-    }
     if (CLIENT_ENGINE.proxyBase) {
       try {
         const r = await fetch(`${CLIENT_ENGINE.proxyBase}/api/routes/${rid}/polyline`);
@@ -370,43 +372,45 @@ async function staticApiRouter(urlStr) {
     return { routeId: rid, source: "static_stops", count: points.length, points };
   }
 
-  // 7) /api/routes/{id}/realtime
+  // 7) /api/routes/{id}/realtime (Direct TAGO HTTPS+CORS live GPS!)
   m = path.match(/^\/api\/routes\/([^/]+)\/realtime$/);
   if (m) {
     const rid = m[1];
-    if (CLIENT_ENGINE.gasUrl) {
+    if (CLIENT_ENGINE.tagoKey) {
       try {
-        const g = await _fetchGas({ action: "realtime", lineId: rid });
-        if (g && g.ok) {
-          const stopIdxMap = CLIENT_ENGINE.routeStopIndex[rid] || {};
-          const totalStops = (CLIENT_ENGINE.routeStations[rid] || []).length;
-          const buses = (g.buses || []).map((b) => {
-            const currSid = String(b.currStationId || "");
-            const stInfo = CLIENT_ENGINE.stations[currSid] || {};
-            const lat = parseFloat(b.localY || stInfo.lat || 0) || 0;
-            const lng = parseFloat(b.localX || stInfo.lng || 0) || 0;
-            return {
-              plateNo: b.plateNo || "",
-              vhId: b.vhId || "",
-              lowPlate: ["Y", "1", "TRUE"].includes(String(b.lowPlateTp || "").toUpperCase()),
-              currStationId: currSid,
-              currStationNm: b.currStationNm || stInfo.name || "",
-              stopIndex: stopIdxMap[currSid] ?? -1,
-              totalStops,
-              lat: Math.round(lat * 1e6) / 1e6,
-              lng: Math.round(lng * 1e6) / 1e6,
-            };
-          }).sort((a, b) => a.stopIndex - b.stopIndex);
+        const tagoRid = rid.startsWith("JEB") ? rid : `JEB${rid}`;
+        const items = await _fetchTago("BusLcInfoInqireService/getRouteAcctoBusLcList", { routeId: tagoRid });
+        const stopIdxMap = CLIENT_ENGINE.routeStopIndex[rid] || {};
+        const totalStops = (CLIENT_ENGINE.routeStations[rid] || []).length;
+        const buses = (items || []).map((b) => {
+          const currSid = String(b.nodeid || "").replace(/^JEB/, "");
+          const stInfo = CLIENT_ENGINE.stations[currSid] || {};
+          const lat = parseFloat(b.gpslati || stInfo.lat || 0) || 0;
+          const lng = parseFloat(b.gpslong || stInfo.lng || 0) || 0;
+          const ordIdx = stopIdxMap[currSid] !== undefined ? stopIdxMap[currSid] : Math.max(0, (parseInt(b.nodeord || 1, 10) || 1) - 1);
           return {
-            routeId: rid,
-            updatedAt: g.updatedAt || new Date().toTimeString().slice(0, 8),
-            source: "gas_jeju_bis",
-            staticMode: false,
-            count: buses.length,
-            buses,
+            plateNo: b.vehicleno || "",
+            vhId: b.vehicleno || "",
+            lowPlate: String(b.vehicletp || "").includes("저상"),
+            currStationId: currSid,
+            currStationNm: b.nodenm || stInfo.name || "",
+            stopIndex: ordIdx,
+            totalStops,
+            lat: Math.round(lat * 1e6) / 1e6,
+            lng: Math.round(lng * 1e6) / 1e6,
           };
-        }
-      } catch (_) {}
+        }).sort((a, b) => a.stopIndex - b.stopIndex);
+        return {
+          routeId: rid,
+          updatedAt: new Date().toTimeString().slice(0, 8),
+          source: "tago_live",
+          staticMode: false,
+          count: buses.length,
+          buses,
+        };
+      } catch (err) {
+        console.warn("TAGO realtime error:", err);
+      }
     }
     if (CLIENT_ENGINE.proxyBase) {
       try {
@@ -414,7 +418,6 @@ async function staticApiRouter(urlStr) {
         if (r.ok) return r.json();
       } catch (_) {}
     }
-    // Static GitHub Pages mode without GAS connected yet
     return {
       routeId: rid,
       updatedAt: new Date().toTimeString().slice(0, 8),
@@ -496,64 +499,73 @@ async function staticApiRouter(urlStr) {
     return { items: near.map(([d, st]) => ({ ...st, distanceM: Math.round(d) })) };
   }
 
-  // 12) /api/stations/{id}/arrivals
+  // 12) /api/stations/{id}/arrivals (Direct TAGO HTTPS+CORS live arrivals!)
   m = path.match(/^\/api\/stations\/([^/]+)\/arrivals$/);
   if (m) {
     const sid = m[1];
     const st = CLIENT_ENGINE.stations[sid];
     if (!st) throw new Error("정류소를 찾을 수 없습니다.");
 
-    if (CLIENT_ENGINE.gasUrl) {
+    if (CLIENT_ENGINE.tagoKey) {
       try {
-        const g = await _fetchGas({ action: "arrivals", stationId: sid });
-        if (g && g.ok) {
-          const arrivals = [];
-          const seen = new Set();
-          for (const r of g.routeInfoList || []) {
-            const rid = String(r.routeId || "");
-            const rl = CLIENT_ENGINE.routes[rid] || {};
-            const predMin = parseInt(r.predictTravTm || 0, 10) || 0;
-            const remSt = parseInt(r.remainStation || 0, 10) || 0;
-            const currNm = r.currStationNm || "";
-            const hasEta = predMin > 0 || remSt > 0 || Boolean(currNm);
-            seen.add(rid);
-            arrivals.push({
-              routeId: rid,
-              routeNum: String(r.routeNum || rl.num || ""),
-              routeNm: String(r.routeNm || rl.name || ""),
-              category: rl.category || r.busTypeStr || "버스",
-              color: rl.color || "#2563EB",
-              dstNm: r.dstNm || rl.dstNm || r.routeSubNm || "",
-              orgtNm: r.orgtNm || rl.orgtNm || "",
-              predictMin: predMin,
-              remainStation: remSt,
-              currStationNm: currNm,
-              lowPlate: ["Y", "1"].includes(String(r.lowPlateTp || "").toUpperCase()),
-              hasEta,
-              scheduleId: rl.scheduleId || "",
-            });
+        const tagoNid = sid.startsWith("JEB") ? sid : `JEB${sid}`;
+        const items = await _fetchTago("ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList", { nodeId: tagoNid });
+        const arrivals = [];
+        const seen = new Set();
+        // Keep soonest approaching bus per routeId
+        const bestByRoute = new Map();
+        for (const it of items || []) {
+          const rid = String(it.routeid || "").replace(/^JEB/, "");
+          const sec = parseInt(it.arrtime || 0, 10) || 0;
+          const prev = bestByRoute.get(rid);
+          if (!prev || sec < prev._sec) {
+            bestByRoute.set(rid, { ...it, _rid: rid, _sec: sec });
           }
-          for (const rid of CLIENT_ENGINE.stationToRoutes[sid] || []) {
-            if (seen.has(rid)) continue;
-            const rl = CLIENT_ENGINE.routes[rid];
-            if (!rl) continue;
-            arrivals.push({
-              routeId: rl.id, routeNum: rl.num, routeNm: rl.name,
-              category: rl.category, color: rl.color, dstNm: rl.dstNm, orgtNm: rl.orgtNm,
-              predictMin: 0, remainStation: 0, currStationNm: "", lowPlate: false, hasEta: false,
-              scheduleId: rl.scheduleId || "",
-            });
-          }
-          arrivals.sort((a, b) => (a.hasEta ? 0 : 1) - (b.hasEta ? 0 : 1) || (a.hasEta ? a.predictMin : 9999) - (b.hasEta ? b.predictMin : 9999) || a.routeNm.localeCompare(b.routeNm));
-          return {
-            station: st,
-            live: true,
-            staticMode: false,
-            updatedAt: g.updatedAt || new Date().toTimeString().slice(0, 8),
-            arrivals,
-          };
         }
-      } catch (_) {}
+        for (const it of bestByRoute.values()) {
+          const rid = it._rid;
+          const rl = CLIENT_ENGINE.routes[rid] || {};
+          const predMin = Math.max(1, Math.round(it._sec / 60));
+          const remSt = parseInt(it.arrprevstationcnt || 0, 10) || 0;
+          seen.add(rid);
+          arrivals.push({
+            routeId: rid,
+            routeNum: String(it.routeno || rl.num || ""),
+            routeNm: String(rl.name || it.routeno || ""),
+            category: rl.category || it.routetp || "버스",
+            color: rl.color || "#2563EB",
+            dstNm: rl.dstNm || rl.subNm || "",
+            orgtNm: rl.orgtNm || "",
+            predictMin: predMin,
+            remainStation: remSt,
+            currStationNm: remSt > 0 ? `${remSt}정류장 전 접근 중` : "곧 도착",
+            lowPlate: String(it.vehicletp || "").includes("저상"),
+            hasEta: true,
+            scheduleId: rl.scheduleId || "",
+          });
+        }
+        for (const rid of CLIENT_ENGINE.stationToRoutes[sid] || []) {
+          if (seen.has(rid)) continue;
+          const rl = CLIENT_ENGINE.routes[rid];
+          if (!rl) continue;
+          arrivals.push({
+            routeId: rl.id, routeNum: rl.num, routeNm: rl.name,
+            category: rl.category, color: rl.color, dstNm: rl.dstNm, orgtNm: rl.orgtNm,
+            predictMin: 0, remainStation: 0, currStationNm: "", lowPlate: false, hasEta: false,
+            scheduleId: rl.scheduleId || "",
+          });
+        }
+        arrivals.sort((a, b) => (a.hasEta ? 0 : 1) - (b.hasEta ? 0 : 1) || (a.hasEta ? a.predictMin : 9999) - (b.hasEta ? b.predictMin : 9999) || a.routeNm.localeCompare(b.routeNm));
+        return {
+          station: st,
+          live: true,
+          staticMode: false,
+          updatedAt: new Date().toTimeString().slice(0, 8),
+          arrivals,
+        };
+      } catch (err) {
+        console.warn("TAGO arrivals error:", err);
+      }
     }
 
     if (CLIENT_ENGINE.proxyBase) {
