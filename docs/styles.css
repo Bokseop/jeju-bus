@@ -139,6 +139,24 @@ button, input, select {
   flex-shrink: 0;
 }
 
+.lang-select {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+}
+
+.lang-select:hover,
+.lang-select:focus {
+  border-color: var(--accent);
+}
+
 .sync-pill {
   display: inline-flex;
   align-items: center;

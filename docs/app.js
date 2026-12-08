@@ -74,6 +74,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (typeof detectAndInitBackend === "function") {
     await detectAndInitBackend();
   }
+  await ensureStationI18n();
+  applyStaticI18n();
   await Promise.all([loadMeta(), loadGuide(), loadSchedulesList()]);
   renderMapTab();
   renderTimetableCategoryChips();
@@ -82,6 +84,74 @@ document.addEventListener("DOMContentLoaded", async () => {
   renderRoutesPage();
   renderFavoritesView();
 });
+
+async function setLanguage(lang) {
+  if (!["ko", "en", "zh", "ja"].includes(lang)) return;
+  I18N.lang = lang;
+  localStorage.setItem("jejubus_lang", lang);
+  await ensureStationI18n();
+  applyStaticI18n();
+  loadMeta();
+  renderMapTab();
+  renderTimetableCategoryChips();
+  renderTimetableSidebar();
+  if (STATE.ttData) renderTimetableContent();
+  renderCompaniesView();
+  renderRoutesPage();
+  renderFavoritesView();
+  if (STATE.showStopsLayer) refreshViewportStops();
+  if (STATE.selectedRouteData && STATE.realtimeData) {
+    drawLiveBusesOnMap(STATE.realtimeData, STATE.selectedRouteData.route);
+  }
+}
+
+function applyStaticI18n() {
+  document.documentElement.lang = I18N.lang;
+  document.title = t("pageTitle");
+  const sel = document.getElementById("langSelect");
+  if (sel) sel.value = I18N.lang;
+
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const key = el.getAttribute("data-i18n");
+    if (key) el.textContent = t(key);
+  });
+
+  const ttIn = document.getElementById("ttSearchInput");
+  if (ttIn) ttIn.placeholder = t("searchTtPh");
+  const compIn = document.getElementById("compSearchInput");
+  if (compIn) compIn.placeholder = t("searchCompPh");
+
+  const mobBtn = document.getElementById("mobileMapToggle");
+  if (mobBtn) mobBtn.textContent = STATE.mobileMapOpen ? t("mobileShowList") : t("mobileShowMap");
+
+  // Source footers
+  const pFooter = document.getElementById("panelSourceFooter");
+  if (pFooter) {
+    pFooter.innerHTML = `
+      <strong>${t("sourceLabel")}</strong>
+      <a href="https://bus.jeju.go.kr" target="_blank" rel="noopener">${t("sourceJejuBis")}</a> ·
+      <a href="https://www.data.go.kr" target="_blank" rel="noopener">${t("sourceTago")}</a> ·
+      <a href="https://www.openstreetmap.org" target="_blank" rel="noopener">OpenStreetMap</a>
+    `;
+  }
+  document.querySelectorAll("[data-source-footer]").forEach((el) => {
+    if (el.getAttribute("data-source-footer") === "full") {
+      el.innerHTML = `
+        <strong>${t("sourceFullTitle")}</strong><br/>
+        · ${t("sourceJejuDesc")}: <a href="https://bus.jeju.go.kr" target="_blank" rel="noopener">${t("sourceJejuBis")}</a><br/>
+        · ${t("sourceTagoDesc")}: <a href="https://www.data.go.kr" target="_blank" rel="noopener">${t("sourceTago")}</a><br/>
+        · ${t("sourceMapDesc")}: <a href="https://www.openstreetmap.org" target="_blank" rel="noopener">OpenStreetMap</a>
+      `;
+    } else {
+      el.innerHTML = `
+        <strong>${t("sourceLabel")}</strong>
+        <a href="https://bus.jeju.go.kr" target="_blank" rel="noopener">${t("sourceJejuBis")}</a> ·
+        <a href="https://www.data.go.kr" target="_blank" rel="noopener">${t("sourceTago")}</a> ·
+        <a href="https://www.openstreetmap.org" target="_blank" rel="noopener">OpenStreetMap</a>
+      `;
+    }
+  });
+}
 
 function updateClock() {
   const el = document.getElementById("liveClock");
@@ -109,21 +179,25 @@ async function loadMeta() {
     const m = STATE.meta;
     const isStatic = typeof CLIENT_ENGINE !== "undefined" && CLIENT_ENGINE.isStatic;
     const hasLive = typeof CLIENT_ENGINE !== "undefined" && CLIENT_ENGINE.hasLiveRealtime();
-    const modeLabel = !isStatic ? "실시간 BIS 연동" : hasLive ? "실시간 TAGO API 연동" : "웹 배포 모드";
-    document.getElementById("metaSummary").textContent =
-      `노선 ${m.routeCount.toLocaleString()}개 · 정류장 ${m.stationCount.toLocaleString()}개 · ${modeLabel}`;
+    const modeLabel = !isStatic ? t("modeLiveBis") : hasLive ? t("modeLiveTago") : t("modeStatic");
+    document.getElementById("metaSummary").textContent = t("metaFmt", {
+      routes: m.routeCount.toLocaleString(),
+      stations: m.stationCount.toLocaleString(),
+      mode: modeLabel,
+    });
     document.getElementById("ttGroupCount").textContent = m.scheduleGroupCount || 220;
-    if (isStatic) {
-      const btn = document.getElementById("btnSync");
-      if (btn) {
-        btn.title = "실시간 버스 API(TAGO) 설정";
+    const btn = document.getElementById("btnSync");
+    if (btn) {
+      if (isStatic) {
         btn.innerHTML = hasLive
-          ? `<span class="sync-dot" style="background:#16a34a"></span><span class="sync-label">실시간 연동됨</span>`
-          : `<span class="sync-dot" style="background:#0284c7"></span><span class="sync-label">⚡ 실시간 설정</span>`;
+          ? `<span class="sync-dot" style="background:#16a34a"></span><span class="sync-label">${t("syncLiveConnected")}</span>`
+          : `<span class="sync-dot" style="background:#0284c7"></span><span class="sync-label">${t("syncLiveSetup")}</span>`;
+      } else {
+        btn.innerHTML = `<span class="sync-dot"></span><span class="sync-label">${t("syncBisBtn")}</span>`;
       }
     }
   } catch (e) {
-    document.getElementById("metaSummary").textContent = "데이터 연결 확인 필요";
+    document.getElementById("metaSummary").textContent = "Connection error";
   }
 }
 
@@ -217,7 +291,7 @@ function toggleMobileMap(forceOpen) {
   const btn = document.getElementById("mobileMapToggle");
   STATE.mobileMapOpen = typeof forceOpen === "boolean" ? forceOpen : !STATE.mobileMapOpen;
   ws.classList.toggle("map-focus", STATE.mobileMapOpen);
-  btn.textContent = STATE.mobileMapOpen ? "📋 목록 보기" : "🗺️ 지도 보기";
+  btn.textContent = STATE.mobileMapOpen ? t("mobileShowList") : t("mobileShowMap");
   if (STATE.mobileMapOpen && map) {
     setTimeout(() => map.invalidateSize(), 180);
   }
@@ -316,7 +390,7 @@ async function refreshViewportStops() {
         iconAnchor: isHub ? [7, 7] : [6, 6],
       });
       const marker = L.marker([st.lat, st.lng], { icon });
-      marker.bindTooltip(`${st.name} (노선 ${st.routeCount}개)`, { direction: "top", offset: [0, -6] });
+      marker.bindTooltip(`${trStation(st.id, st.name)} (${t("passingRoutes", { n: st.routeCount })})`, { direction: "top", offset: [0, -6] });
       marker.on("click", () => {
         if (STATE.tripPickMode) {
           if (STATE.tripPickMode === "from") STATE.tripFrom = st;
@@ -387,18 +461,18 @@ async function renderLineTab() {
   body.innerHTML = `
     <div class="search-box">
       <input type="text" class="search-input" id="lineSearchInput"
-        placeholder="노선번호, 출발·도착지, 경유 정류장 검색 (예: 101, 함덕)"
+        placeholder="${escapeHtml(t("searchLinePh"))}"
         value="${escapeHtml(STATE.lineQuery)}" />
       <button class="search-clear ${STATE.lineQuery ? "visible" : ""}" id="lineSearchClear">✕</button>
     </div>
     <div class="chip-row" id="lineCatRow">
-      <button class="pill ${!STATE.lineCat ? "active" : ""}" onclick="setLineCat('')">전체</button>
+      <button class="pill ${!STATE.lineCat ? "active" : ""}" onclick="setLineCat('')">${t("all")}</button>
       ${cats.map((c) => `
         <button class="pill ${STATE.lineCat === c.category ? "active" : ""}" onclick="setLineCat('${c.category}')">
-          <span class="pill-dot" style="background:${c.color}"></span>${c.category}
+          <span class="pill-dot" style="background:${c.color}"></span>${escapeHtml(trCat(c.category))}
         </button>`).join("")}
     </div>
-    <div id="lineSearchResults"><div class="empty-state">노선 불러오는 중...</div></div>
+    <div id="lineSearchResults"><div class="empty-state">...</div></div>
   `;
 
   const input = document.getElementById("lineSearchInput");
@@ -436,46 +510,48 @@ async function fetchLineResults() {
     });
     const res = await apiGet(`/api/routes?${params}`);
     if (!res.items.length) {
-      box.innerHTML = `<div class="empty-state"><div class="emoji">🔍</div>검색된 노선이 없습니다.</div>`;
+      box.innerHTML = `<div class="empty-state"><div class="emoji">🔍</div>${t("noRoutes")}</div>`;
       return;
     }
     box.innerHTML =
-      `<div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">총 <strong>${res.total}</strong>개 노선 ${res.total > 80 ? "(상위 80개 표시)" : ""}</div>` +
+      `<div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;"><strong>${t("totalRoutes", { n: res.total })}</strong> ${res.total > 80 ? t("topShown", { n: 80 }) : ""}</div>` +
       res.items.map((r) => renderRouteCardHtml(r, false)).join("");
   } catch (e) {
-    box.innerHTML = `<div class="empty-state">노선 목록을 불러오지 못했습니다.</div>`;
+    box.innerHTML = `<div class="empty-state">${t("noRoutes")}</div>`;
   }
 }
 
 function renderRouteCardHtml(r, isFullPage = false) {
   const isFav = STATE.favRoutes.some((f) => f.id === r.id);
   const km = r.lenM ? `${(r.lenM / 1000).toFixed(1)}km` : "";
+  const orgtDisp = trStation(r.orgtId, r.orgtNm) || t("originStop");
+  const dstDisp = trStation(r.dstId, r.dstNm || r.subNm) || t("destStop");
   return `
     <div class="card clickable" onclick="openRouteDetail('${r.id}', false)">
       <div class="route-item-top">
         <span class="bus-badge" style="background:${r.color}">${escapeHtml(r.name)}</span>
         <div class="route-item-info">
           <div class="route-item-title">
-            <span class="tag">${escapeHtml(r.category)}</span>
-            ${r.company ? `<span class="tag blue">${escapeHtml(r.company)}</span>` : ""}
+            <span class="tag">${escapeHtml(trCat(r.category))}</span>
+            ${r.company ? `<span class="tag blue">${escapeHtml(trCompany(r.company))}</span>` : ""}
           </div>
-          <div class="route-item-course" title="${escapeHtml(r.orgtNm)} → ${escapeHtml(r.dstNm)}">
-            ${escapeHtml(r.orgtNm || "기점")} → ${escapeHtml(r.dstNm || r.subNm || "종점")}
+          <div class="route-item-course" title="${escapeHtml(orgtDisp)} → ${escapeHtml(dstDisp)}">
+            ${escapeHtml(orgtDisp)} → ${escapeHtml(dstDisp)}
           </div>
           <div class="route-item-meta">
-            <span>정류장 ${r.stationCnt || 0}개</span>
+            <span>${t("stopsCount", { n: r.stationCnt || 0 })}</span>
             ${km ? `<span>${km}</span>` : ""}
           </div>
         </div>
-        <button class="icon-btn fav ${isFav ? "active" : ""}" onclick="event.stopPropagation();toggleFavRoute('${r.id}')" title="즐겨찾기">
+        <button class="icon-btn fav ${isFav ? "active" : ""}" onclick="event.stopPropagation();toggleFavRoute('${r.id}')">
           ${isFav ? "★" : "☆"}
         </button>
       </div>
       ${isFullPage ? `
         <div class="btn-row">
-          <button class="icon-btn" onclick="event.stopPropagation();openRouteDetail('${r.id}', false)">🗺️ 노선·정류장</button>
-          <button class="icon-btn primary" onclick="event.stopPropagation();openRouteDetail('${r.id}', true)">📡 실시간 위치</button>
-          ${r.scheduleId ? `<button class="icon-btn" onclick="event.stopPropagation();openScheduleById('${r.scheduleId}')">🕒 시간표</button>` : ""}
+          <button class="icon-btn" onclick="event.stopPropagation();openRouteDetail('${r.id}', false)">${t("btnRouteStops")}</button>
+          <button class="icon-btn primary" onclick="event.stopPropagation();openRouteDetail('${r.id}', true)">${t("btnRealtime")}</button>
+          ${r.scheduleId ? `<button class="icon-btn" onclick="event.stopPropagation();openScheduleById('${r.scheduleId}')">${t("btnTimetable")}</button>` : ""}
         </div>
       ` : ""}
     </div>
@@ -536,7 +612,7 @@ function drawRouteOnMap(detail, poly, rt) {
       fillColor: isEnd ? "#ff6b00" : "#ffffff",
       fillOpacity: 1,
     });
-    cm.bindTooltip(`${idx + 1}. ${st.name}`, { direction: "top" });
+    cm.bindTooltip(`${idx + 1}. ${trStation(st.id, st.name)}`, { direction: "top" });
     cm.on("click", () => openStationDetail(st.id, false));
     routeLayer.addLayer(cm);
   });
@@ -549,7 +625,8 @@ function drawLiveBusesOnMap(rt, route) {
   (rt?.buses || []).forEach((b) => {
     if (!b.lat || !b.lng) return;
     const low = b.lowPlate ? " ♿" : "";
-    const shortPlate = (b.plateNo || "").slice(-4) || "운행중";
+    const shortPlate = (b.plateNo || "").slice(-4) || "BUS";
+    const curStopDisp = trStation(b.currStationId, b.currStationNm);
     const icon = L.divIcon({
       className: "",
       html: `<div class="bus-marker-pin" style="background:${route?.color || "#ff6b00"}">🚌 ${shortPlate}${low}</div>`,
@@ -558,10 +635,10 @@ function drawLiveBusesOnMap(rt, route) {
     });
     const m = L.marker([b.lat, b.lng], { icon, zIndexOffset: 900 });
     m.bindPopup(`
-      <strong>${escapeHtml(route?.name || "")}번 실시간 버스</strong><br/>
-      차량번호: <b>${escapeHtml(b.plateNo || "정보없음")}</b>${b.lowPlate ? " (저상버스 ♿)" : ""}<br/>
-      현재위치: ${escapeHtml(b.currStationNm)}<br/>
-      <small>갱신: ${rt.updatedAt}</small>
+      <strong>#${escapeHtml(route?.name || "")}</strong><br/>
+      <b>${escapeHtml(b.plateNo || "-")}</b>${b.lowPlate ? ` (${t("lowFloor")})` : ""}<br/>
+      📍 ${escapeHtml(curStopDisp)}<br/>
+      <small>${rt.updatedAt}</small>
     `);
     busLayer.addLayer(m);
   });
@@ -580,22 +657,24 @@ function renderRouteDetailPanel(isRealtimeFocus) {
     busByStopId[b.currStationId] = busByStopId[b.currStationId] || [];
     busByStopId[b.currStationId].push(b);
   });
+  const orgtDisp = trStation(r.orgtId, r.orgtNm);
+  const dstDisp = trStation(r.dstId, r.dstNm || r.subNm);
 
   body.innerHTML = `
-    <button class="back-btn" onclick="closeRouteDetail()">← 목록으로 돌아가기</button>
+    <button class="back-btn" onclick="closeRouteDetail()">${t("backToList")}</button>
 
     <div class="detail-header">
       <div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <span class="bus-badge lg" style="background:${r.color}">${escapeHtml(r.name)}</span>
-          <span class="tag">${escapeHtml(r.category)}</span>
-          ${r.company ? `<span class="tag blue">${escapeHtml(r.company)}</span>` : ""}
+          <span class="tag">${escapeHtml(trCat(r.category))}</span>
+          ${r.company ? `<span class="tag blue">${escapeHtml(trCompany(r.company))}</span>` : ""}
         </div>
         <div style="font-weight:700;margin-top:8px;font-size:13.5px;">
-          ${escapeHtml(r.orgtNm)} → ${escapeHtml(r.dstNm || r.subNm)}
+          ${escapeHtml(orgtDisp)} → ${escapeHtml(dstDisp)}
         </div>
         <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
-          정류장 ${d.stops.length}개 · 거리 ${(r.lenM / 1000).toFixed(1)}km
+          ${t("stopsCount", { n: d.stops.length })} · ${(r.lenM / 1000).toFixed(1)}km
           ${r.companyPhone ? ` · <a href="tel:${r.companyPhone}" style="color:var(--ocean);text-decoration:none;">☏ ${r.companyPhone}</a>` : ""}
         </div>
       </div>
@@ -607,36 +686,35 @@ function renderRouteDetailPanel(isRealtimeFocus) {
         <div class="live-banner-left">
           <span class="pulse-dot" style="background:#38bdf8"></span>
           <div>
-            <strong>정적 웹 모드 (실시간 미연결)</strong>
-            <div style="font-size:11px;opacity:0.85;">Google Apps Script 1분 연결로 무료 실시간 GPS 활성화</div>
+            <strong>${t("modeStatic")}</strong>
           </div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0;">
-          <button class="icon-btn primary" style="padding:4px 8px;font-size:11px;" onclick="openGasModal()">⚡ 실시간 연결</button>
-          <a class="icon-btn" style="padding:4px 8px;font-size:11px;text-decoration:none;" href="https://bus.jeju.go.kr/search/realTimeBusLocation" target="_blank" rel="noopener">공식↗</a>
+          <button class="icon-btn primary" style="padding:4px 8px;font-size:11px;" onclick="openGasModal()">${t("syncLiveSetup")}</button>
         </div>
       ` : `
         <div class="live-banner-left">
           <span class="pulse-dot" style="background:${rt.count > 0 ? "#22c55e" : "#94a3b8"}"></span>
           <div>
-            <strong>실시간 운행 ${rt.count}대</strong>
-            <div style="font-size:11px;opacity:0.8;">${rt.updatedAt} 갱신 · ${STATE.realtimeAuto ? "15초 자동갱신 ON" : "자동갱신 OFF"}</div>
+            <strong>${t("liveRunning", { n: rt.count })}</strong>
+            <div style="font-size:11px;opacity:0.8;">${STATE.realtimeAuto ? t("updatedAutoOn", { time: rt.updatedAt }) : t("updatedAutoOff", { time: rt.updatedAt })}</div>
           </div>
         </div>
         <div style="display:flex;gap:5px;">
-          <button class="icon-btn" style="padding:4px 8px;font-size:11px;" onclick="refreshRealtimeNow()">↻ 새로고침</button>
+          <button class="icon-btn" style="padding:4px 8px;font-size:11px;" onclick="refreshRealtimeNow()">${t("refresh")}</button>
           <button class="icon-btn" style="padding:4px 8px;font-size:11px;" onclick="toggleRealtimeAuto()">${STATE.realtimeAuto ? "⏸" : "▶"}</button>
         </div>
       `}
     </div>
 
     ${d.siblings.length > 1 ? `
-      <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:5px;">방면 · 세부노선 전환 (${d.siblings.length}개)</div>
+      <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:5px;">${t("directionSwitch", { n: d.siblings.length })}</div>
       <div class="chip-row" style="margin-bottom:10px;">
         ${d.siblings.map((s) => {
-          const shortDst = (s.dstNm || s.subNm || "").replace(/\(.*$/, "").trim().slice(0, 9);
+          const sDstRaw = trPhrase(s.dstNm || s.subNm || "");
+          const shortDst = sDstRaw.replace(/\(.*$/, "").trim().slice(0, 12);
           return `
-          <button class="pill ${s.id === r.id ? "active" : ""}" onclick="openRouteDetail('${s.id}', ${isRealtimeFocus})" title="${escapeHtml(s.orgtNm)} → ${escapeHtml(s.dstNm)}">
+          <button class="pill ${s.id === r.id ? "active" : ""}" onclick="openRouteDetail('${s.id}', ${isRealtimeFocus})" title="${escapeHtml(sDstRaw)}">
             ${escapeHtml(s.name)}${shortDst ? ` (${escapeHtml(shortDst)})` : ""}
           </button>`;
         }).join("")}
@@ -644,18 +722,18 @@ function renderRouteDetailPanel(isRealtimeFocus) {
     ` : ""}
 
     <div class="btn-row" style="margin-top:0;margin-bottom:12px;">
-      ${d.schedules.length ? `<button class="icon-btn primary" onclick="openScheduleById('${d.schedules[0].gscheduleId}')">🕒 시간표 바로보기</button>` : ""}
-      <button class="icon-btn" onclick="toggleMobileMap(true)">🗺️ 지도에서 보기</button>
+      ${d.schedules.length ? `<button class="icon-btn primary" onclick="openScheduleById('${d.schedules[0].gscheduleId}')">${t("openTimetable")}</button>` : ""}
+      <button class="icon-btn" onclick="toggleMobileMap(true)">${t("viewOnMap")}</button>
     </div>
 
     ${rt.buses.length ? `
       <div style="margin-bottom:12px;">
-        <div style="font-size:12px;font-weight:700;color:var(--text-sub);margin-bottom:6px;">현재 운행 중인 버스 (클릭 시 지도 이동)</div>
+        <div style="font-size:12px;font-weight:700;color:var(--text-sub);margin-bottom:6px;">${t("activeBusesTitle")}</div>
         <div class="chip-row wrap" style="margin-bottom:0;">
           ${rt.buses.map((b) => `
             <button class="pill" style="border-color:#fdba74;background:#fff7ed;color:#c2410c;"
               onclick="focusBusOnMap(${b.lat}, ${b.lng}, '${escapeHtml(b.plateNo)}')">
-              🚌 ${escapeHtml(b.plateNo || "차량")} · ${escapeHtml(b.currStationNm)} ${b.lowPlate ? "♿" : ""}
+              🚌 ${escapeHtml(b.plateNo || "BUS")} · ${escapeHtml(trStation(b.currStationId, b.currStationNm))} ${b.lowPlate ? "♿" : ""}
             </button>`).join("")}
         </div>
       </div>
@@ -666,14 +744,14 @@ function renderRouteDetailPanel(isRealtimeFocus) {
         const busesHere = busByStopId[st.id] || [];
         return `
           <div class="stop-node ${busesHere.length ? "has-bus" : ""}" onclick="focusStopAndArrivals('${st.id}', ${st.lat}, ${st.lng})">
-            <div class="stop-node-name">${idx + 1}. ${escapeHtml(st.name)}</div>
+            <div class="stop-node-name">${idx + 1}. ${escapeHtml(trStation(st.id, st.name))}</div>
             <div class="stop-node-sub">
-              ${st.mobiNum && st.mobiNum !== "0" ? `<span>정류소번호 ${st.mobiNum}</span>` : ""}
-              <span>${st.dist ? `${(st.dist / 1000).toFixed(1)}km` : "기점"}</span>
+              ${st.mobiNum && st.mobiNum !== "0" ? `<span>${t("stopNo")} ${st.mobiNum}</span>` : ""}
+              <span>${st.dist ? `${(st.dist / 1000).toFixed(1)}km` : t("originStop")}</span>
             </div>
             ${busesHere.map((b) => `
               <div class="bus-chip-live">
-                🚌 ${escapeHtml(b.plateNo || "운행중")} ${b.lowPlate ? "· 저상♿" : ""} (통과/정차)
+                🚌 ${escapeHtml(b.plateNo || "BUS")} ${b.lowPlate ? `· ${t("lowFloor")}` : ""} (${t("passingStop")})
               </div>`).join("")}
           </div>
         `;
@@ -756,21 +834,21 @@ async function renderRealtimeTab() {
   body.innerHTML = `
     <div style="background:linear-gradient(135deg,#0f172a,#1e3a5f);color:#fff;padding:13px 14px;border-radius:14px;margin-bottom:12px;">
       <div style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:14px;">
-        <span class="pulse-dot"></span> 실시간 버스위치 추적 (공식 BIS GPS)
+        <span class="pulse-dot"></span> ${t("rtHeroTitle")}
       </div>
       <div style="font-size:12px;opacity:0.85;margin-top:4px;">
-        노선을 선택하면 지도 위 실시간 GPS 버스 위치와 차량번호·저상버스 여부가 15초마다 자동 갱신됩니다.
+        ${t("rtHeroDesc")}
       </div>
     </div>
 
     <div class="search-box">
       <input type="text" class="search-input" id="rtSearchInput"
-        placeholder="실시간 추적할 버스 노선 입력 (예: 101, 201, 360)" />
+        placeholder="${escapeHtml(t("searchRtPh"))}" />
     </div>
 
-    <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">주요 인기 노선 바로 추적</div>
+    <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">${t("popularRoutes")}</div>
     <div class="chip-row wrap" style="margin-bottom:12px;">
-      ${popular.map((num) => `<button class="pill" onclick="quickSearchRealtime('${num}')">🚌 ${num}번</button>`).join("")}
+      ${popular.map((num) => `<button class="pill" onclick="quickSearchRealtime('${num}')">🚌 ${num}</button>`).join("")}
     </div>
 
     <div id="rtSearchResults"></div>
@@ -801,10 +879,10 @@ async function fetchRealtimeCandidates(q) {
         <div class="route-item-top">
           <span class="bus-badge" style="background:${r.color}">${escapeHtml(r.name)}</span>
           <div class="route-item-info">
-            <div class="route-item-title">${escapeHtml(r.orgtNm)} → ${escapeHtml(r.dstNm || r.subNm)}</div>
-            <div class="route-item-meta"><span>${escapeHtml(r.category)}</span><span>정류장 ${r.stationCnt}개</span></div>
+            <div class="route-item-title">${escapeHtml(trStation(r.orgtId, r.orgtNm))} → ${escapeHtml(trStation(r.dstId, r.dstNm || r.subNm))}</div>
+            <div class="route-item-meta"><span>${escapeHtml(trCat(r.category))}</span><span>${t("stopsCount", { n: r.stationCnt })}</span></div>
           </div>
-          <span class="tag orange">📡 추적</span>
+          <span class="tag orange">${t("trackBadge")}</span>
         </div>
       </div>
     `).join("");
@@ -822,21 +900,21 @@ async function renderStationTab() {
     return;
   }
   const body = document.getElementById("mapPanelBody");
-  const quickHubs = ["제주국제공항", "제주버스터미널", "제주시청", "서귀포터미널", "함덕", "성산일출봉", "중문"];
+  const quickHubs = I18N_DICT[I18N.lang]?.quickHubs || I18N_DICT.ko.quickHubs;
   body.innerHTML = `
     <div class="search-box">
       <input type="text" class="search-input" id="stationSearchInput"
-        placeholder="정류소명 또는 모바일 정류소번호 검색"
+        placeholder="${escapeHtml(t("searchStationPh"))}"
         value="${escapeHtml(STATE.stationQuery)}" />
       <button class="search-clear ${STATE.stationQuery ? "visible" : ""}" id="stationSearchClear">✕</button>
     </div>
 
     <div class="chip-row" style="margin-bottom:10px;">
-      <button class="pill" style="border-color:var(--accent);color:var(--accent);" onclick="locateUser()">📍 내 주변</button>
-      ${quickHubs.map((h) => `<button class="pill" onclick="quickStationSearch('${h}')">${h}</button>`).join("")}
+      <button class="pill" style="border-color:var(--accent);color:var(--accent);" onclick="locateUser()">${t("mapNearby")}</button>
+      ${quickHubs.map(([lbl, kw]) => `<button class="pill" onclick="quickStationSearch('${kw}')">${escapeHtml(lbl)}</button>`).join("")}
     </div>
 
-    <div id="stationSearchResults"><div class="empty-state">주요 정류소 불러오는 중...</div></div>
+    <div id="stationSearchResults"><div class="empty-state">...</div></div>
   `;
 
   const input = document.getElementById("stationSearchInput");
@@ -870,17 +948,17 @@ async function fetchStationResults() {
   if (!box) return;
   try {
     const res = await apiGet(`/api/stations/search?q=${encodeURIComponent(STATE.stationQuery)}&limit=50`);
-    const title = STATE.stationQuery ? `검색 결과 ${res.total}개` : "제주 주요 환승 정류소";
+    const title = STATE.stationQuery ? `${res.total}` : t("majorHubs");
     renderStationListInto(box, res.items || [], title);
   } catch (e) {
-    box.innerHTML = `<div class="empty-state">정류소 검색 오류</div>`;
+    box.innerHTML = `<div class="empty-state">${t("noStations")}</div>`;
   }
 }
 
 function renderStationListCustom(items, title) {
   const body = document.getElementById("mapPanelBody");
   body.innerHTML = `
-    <button class="back-btn" onclick="STATE.selectedStationId=null;renderStationTab()">← 정류소 검색으로</button>
+    <button class="back-btn" onclick="STATE.selectedStationId=null;renderStationTab()">${t("backToStations")}</button>
     <div id="stationSearchResults"></div>
   `;
   renderStationListInto(document.getElementById("stationSearchResults"), items, title);
@@ -888,22 +966,23 @@ function renderStationListCustom(items, title) {
 
 function renderStationListInto(box, items, title) {
   if (!items.length) {
-    box.innerHTML = `<div class="empty-state"><div class="emoji">🚏</div>일치하는 정류소가 없습니다.</div>`;
+    box.innerHTML = `<div class="empty-state"><div class="emoji">🚏</div>${t("noStations")}</div>`;
     return;
   }
   box.innerHTML =
     `<div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;"><strong>${escapeHtml(title)}</strong></div>` +
     items.map((st) => {
       const isFav = STATE.favStations.some((f) => f.id === st.id);
+      const dispNm = trStation(st.id, st.name);
       return `
         <div class="card clickable" onclick="openStationDetail('${st.id}', false)">
           <div class="route-item-top">
             <div style="width:36px;height:36px;border-radius:10px;background:var(--ocean-soft);color:var(--ocean);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0;">🚏</div>
             <div class="route-item-info">
-              <div class="route-item-title">${escapeHtml(st.name)}</div>
+              <div class="route-item-title">${escapeHtml(dispNm)}</div>
               <div class="route-item-meta">
-                <span>${escapeHtml(st.gov || "제주")}</span>
-                <span>경유 노선 ${st.routeCount || 0}개</span>
+                <span>${escapeHtml(trPhrase(st.gov || "제주시"))}</span>
+                <span>${t("passingRoutes", { n: st.routeCount || 0 })}</span>
                 ${st.mobiNum && st.mobiNum !== "0" ? `<span>#${st.mobiNum}</span>` : ""}
                 ${st.distanceM !== undefined ? `<span class="tag orange">${st.distanceM}m</span>` : ""}
               </div>
@@ -953,42 +1032,40 @@ async function loadStationArrivalsView(stationId, moveMap) {
 
     const isFav = STATE.favStations.some((f) => f.id === st.id);
     const liveCount = data.arrivals.filter((a) => a.hasEta).length;
+    const stDisp = trStation(st.id, st.name);
 
     body.innerHTML = `
-      <button class="back-btn" onclick="STATE.selectedStationId=null;stopStationPolling();renderStationTab()">← 정류소 목록</button>
+      <button class="back-btn" onclick="STATE.selectedStationId=null;stopStationPolling();renderStationTab()">${t("backToStations")}</button>
 
       <div class="detail-header">
         <div>
-          <div style="font-size:17px;font-weight:800;">🚏 ${escapeHtml(st.name)}</div>
+          <div style="font-size:17px;font-weight:800;">🚏 ${escapeHtml(stDisp)}</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
-            ${escapeHtml(st.gov || "제주")} ${st.mobiNum && st.mobiNum !== "0" ? `· 정류소번호 ${st.mobiNum}` : ""} · 경유 노선 ${data.arrivals.length}개
+            ${escapeHtml(trPhrase(st.gov || "제주시"))} ${st.mobiNum && st.mobiNum !== "0" ? `· #${st.mobiNum}` : ""} · ${t("passingRoutes", { n: data.arrivals.length })}
           </div>
         </div>
         <button class="icon-btn fav ${isFav ? "active" : ""}" onclick="toggleFavStation('${st.id}', '${escapeHtml(st.name)}')">${isFav ? "★" : "☆"}</button>
       </div>
 
       <div class="btn-row" style="margin-top:0;margin-bottom:12px;">
-        <button class="icon-btn" onclick="setTripPoint('from', '${st.id}', '${escapeHtml(st.name)}', ${st.lat}, ${st.lng})">🟢 출발지 설정</button>
-        <button class="icon-btn" onclick="setTripPoint('to', '${st.id}', '${escapeHtml(st.name)}', ${st.lat}, ${st.lng})">🔴 도착지 설정</button>
-        <button class="icon-btn" onclick="loadStationArrivalsView('${st.id}', false)">↻ 새로고침</button>
+        <button class="icon-btn" onclick="setTripPoint('from', '${st.id}', '${escapeHtml(st.name)}', ${st.lat}, ${st.lng})">${t("setOrigin")}</button>
+        <button class="icon-btn" onclick="setTripPoint('to', '${st.id}', '${escapeHtml(st.name)}', ${st.lat}, ${st.lng})">${t("setDest")}</button>
+        <button class="icon-btn" onclick="loadStationArrivalsView('${st.id}', false)">${t("refresh")}</button>
       </div>
 
       <div class="live-banner">
         ${data.staticMode ? `
           <div class="live-banner-left">
             <span class="pulse-dot" style="background:#38bdf8"></span>
-            <div>
-              <strong>경유 노선 ${data.arrivals.length}개 (실시간 미연결)</strong>
-              <div style="font-size:11px;opacity:0.85;">Google Apps Script 연결 시 실시간 도착예정 표시</div>
-            </div>
+            <div><strong>${t("passingRoutes", { n: data.arrivals.length })}</strong></div>
           </div>
-          <button class="icon-btn primary" style="padding:4px 8px;font-size:11px;flex-shrink:0;" onclick="openGasModal()">⚡ 연결</button>
+          <button class="icon-btn primary" style="padding:4px 8px;font-size:11px;flex-shrink:0;" onclick="openGasModal()">${t("syncLiveSetup")}</button>
         ` : `
           <div class="live-banner-left">
             <span class="pulse-dot" style="background:${liveCount > 0 ? "#22c55e" : "#94a3b8"}"></span>
             <div>
-              <strong>도착 예정 버스 ${liveCount}대</strong>
-              <div style="font-size:11px;opacity:0.8;">${data.updatedAt} 기준 · 15초마다 자동 갱신</div>
+              <strong>${t("arrivingCount", { n: liveCount })}</strong>
+              <div style="font-size:11px;opacity:0.8;">${t("arrivingSub", { time: data.updatedAt })}</div>
             </div>
           </div>
         `}
@@ -1000,23 +1077,23 @@ async function loadStationArrivalsView(stationId, moveMap) {
             <span class="bus-badge" style="background:${a.color}">${escapeHtml(a.routeNm)}</span>
             <div style="min-width:0;">
               <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                ${escapeHtml(a.dstNm || "방면")} 방면 ${a.lowPlate ? '<span class="tag green">저상♿</span>' : ""}
+                ${escapeHtml(t("boundFor", { dst: trPhrase(a.dstNm || "") }))} ${a.lowPlate ? `<span class="tag green">${t("lowFloor")}</span>` : ""}
               </div>
               <div style="font-size:11.5px;color:var(--text-muted);">
-                ${a.currStationNm ? `현재: ${escapeHtml(a.currStationNm)}` : escapeHtml(a.category)}
+                ${escapeHtml(trCat(a.category))}
               </div>
             </div>
           </div>
           <div class="arrival-eta">
             ${a.hasEta
-              ? `<div class="eta-min ${a.predictMin <= 5 ? "" : "soon"}">${a.predictMin > 0 ? `${a.predictMin}분 후` : "곧 도착"}</div>
-                 <div class="eta-sub">${a.remainStation > 0 ? `${a.remainStation}정류장 전` : "진입 중"}</div>`
-              : `<div class="eta-min none">도착 정보 대기</div>
-                 <div class="eta-sub">실시간 위치 보기 →</div>`
+              ? `<div class="eta-min ${a.predictMin <= 5 ? "" : "soon"}">${a.predictMin > 0 ? t("minLater", { n: a.predictMin }) : t("arrivingSoon")}</div>
+                 <div class="eta-sub">${a.remainStation > 0 ? t("stopsAway", { n: a.remainStation }) : t("approaching")}</div>`
+              : `<div class="eta-min none">${t("waitingEta")}</div>
+                 <div class="eta-sub">${t("viewLiveLoc")}</div>`
             }
           </div>
         </div>
-      `).join("") : `<div class="empty-state">경유 노선 정보가 없습니다.</div>`}
+      `).join("") : `<div class="empty-state">${t("noRoutes")}</div>`}
     `;
   } catch (e) {
     body.innerHTML = `<div class="empty-state">도착 정보를 불러오지 못했습니다.</div>`;
@@ -1036,40 +1113,40 @@ function setTripPoint(which, id, name, lat, lng) {
 
 function renderTripTab() {
   const body = document.getElementById("mapPanelBody");
+  const presets = I18N_DICT[I18N.lang]?.presets || I18N_DICT.ko.presets;
+  const fromDisp = STATE.tripFrom ? trStation(STATE.tripFrom.id, STATE.tripFrom.name) : "";
+  const toDisp = STATE.tripTo ? trStation(STATE.tripTo.id, STATE.tripTo.name) : "";
   body.innerHTML = `
     <div class="trip-form">
       <div class="trip-input-row">
         <span class="trip-dot origin"></span>
-        <input type="text" class="search-input" id="tripFromInput" placeholder="출발 정류소 검색 (예: 제주국제공항)"
-          value="${escapeHtml(STATE.tripFrom?.name || "")}" />
-        <button class="icon-btn" onclick="startTripMapPick('from')" title="지도에서 선택">📍</button>
+        <input type="text" class="search-input" id="tripFromInput" placeholder="${escapeHtml(t("tripFromPh"))}"
+          value="${escapeHtml(fromDisp)}" />
+        <button class="icon-btn" onclick="startTripMapPick('from')">📍</button>
       </div>
       <div class="trip-input-row">
         <span class="trip-dot dest"></span>
-        <input type="text" class="search-input" id="tripToInput" placeholder="도착 정류소 검색 (예: 성산일출봉)"
-          value="${escapeHtml(STATE.tripTo?.name || "")}" />
-        <button class="icon-btn" onclick="startTripMapPick('to')" title="지도에서 선택">📍</button>
+        <input type="text" class="search-input" id="tripToInput" placeholder="${escapeHtml(t("tripToPh"))}"
+          value="${escapeHtml(toDisp)}" />
+        <button class="icon-btn" onclick="startTripMapPick('to')">📍</button>
       </div>
       <div class="btn-row" style="margin-top:8px;">
-        <button class="icon-btn primary" style="flex:1;justify-content:center;" onclick="runTripSearch()">🧭 최적 버스경로 검색</button>
-        <button class="icon-btn" onclick="swapTripPoints()" title="출발·도착 바꾸기">⇅ 전환</button>
+        <button class="icon-btn primary" style="flex:1;justify-content:center;" onclick="runTripSearch()">${t("tripSearchBtn")}</button>
+        <button class="icon-btn" onclick="swapTripPoints()">${t("tripSwap")}</button>
       </div>
     </div>
 
     ${STATE.tripPickMode ? `
       <div class="card" style="background:#fff7ed;border-color:#fdba74;font-size:12.5px;">
-        📍 <strong>지도 위 원하는 위치나 정류소</strong>를 클릭하면 ${STATE.tripPickMode === "from" ? "출발지" : "도착지"}로 설정됩니다.
+        ${escapeHtml(t("tripPickHint", { which: STATE.tripPickMode === "from" ? t("tripOriginLabel") : t("tripDestLabel") }))}
       </div>
     ` : ""}
 
     <div id="tripSuggestBox"></div>
 
-    <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">제주 인기 구간 빠른 검색</div>
+    <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">${t("tripPopular")}</div>
     <div class="chip-row wrap" style="margin-bottom:12px;">
-      <button class="pill" onclick="runTripPreset('제주국제공항', '성산일출봉')">✈️ 공항 → 성산일출봉</button>
-      <button class="pill" onclick="runTripPreset('제주국제공항', '중문관광단지')">✈️ 공항 → 중문관광단지</button>
-      <button class="pill" onclick="runTripPreset('제주시청', '함덕해수욕장')">🏖️ 제주시청 → 함덕</button>
-      <button class="pill" onclick="runTripPreset('제주버스터미널', '서귀포중앙로터리')">🚌 터미널 → 서귀포</button>
+      ${presets.map(([lbl, fk, tk]) => `<button class="pill" onclick="runTripPreset('${fk}', '${tk}')">${escapeHtml(lbl)}</button>`).join("")}
     </div>
 
     <div id="tripResultsBox"></div>
@@ -1119,8 +1196,8 @@ function bindTripAutocomplete(inputId, which) {
         }
         suggestBox.innerHTML = `<div class="trip-suggest">${res.items.map((st) => `
           <div class="trip-suggest-item" data-id="${st.id}">
-            <strong>${escapeHtml(st.name)}</strong>
-            <span style="font-size:11px;color:var(--text-muted);margin-left:6px;">${escapeHtml(st.gov || "")} · 노선 ${st.routeCount}개</span>
+            <strong>${escapeHtml(trStation(st.id, st.name))}</strong>
+            <span style="font-size:11px;color:var(--text-muted);margin-left:6px;">${escapeHtml(trPhrase(st.gov || ""))} · ${t("passingRoutes", { n: st.routeCount })}</span>
           </div>
         `).join("")}</div>`;
         suggestBox.querySelectorAll(".trip-suggest-item").forEach((el, i) => {
@@ -1191,7 +1268,7 @@ function renderTripResults() {
   if (!box || !STATE.tripResults) return;
   const all = [...(STATE.tripResults.direct || []), ...(STATE.tripResults.transfers || [])];
   if (!all.length) {
-    box.innerHTML = `<div class="empty-state"><div class="emoji">🧭</div>직통 또는 1회 환승 경로를 찾지 못했습니다.<br/>가까운 주요 정류소로 다시 검색해 보세요.</div>`;
+    box.innerHTML = `<div class="empty-state"><div class="emoji">🧭</div>${escapeHtml(t("tripNoResult")).replaceAll("\n", "<br/>")}</div>`;
     return;
   }
 
@@ -1199,25 +1276,25 @@ function renderTripResults() {
     <div class="trip-card ${STATE.tripSelectedIdx === idx ? "active" : ""}" onclick="selectTripOption(${idx})">
       <div class="trip-summary-bar">
         <div>
-          <span class="trip-time">약 ${opt.totalMin}분</span>
+          <span class="trip-time">${t("tripApproxMin", { n: opt.totalMin })}</span>
           <span class="tag ${opt.transfers === 0 ? "green" : "orange"}" style="margin-left:6px;">
-            ${opt.transfers === 0 ? "직통" : `환승 1회 (${escapeHtml(opt.transferStation)})`}
+            ${opt.transfers === 0 ? t("tripDirect") : t("tripTransfer", { st: trStation(opt.legs[0]?.toStation?.id, opt.transferStation) })}
           </span>
         </div>
-        <span style="font-size:12.5px;font-weight:700;color:var(--text-sub);">카드 ${opt.fare.toLocaleString()}원</span>
+        <span style="font-size:12.5px;font-weight:700;color:var(--text-sub);">${t("tripCardFare", { n: opt.fare.toLocaleString() })}</span>
       </div>
       <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:6px;">
-        도보 총 ${opt.walkM}m · 클릭 시 지도에 경로 표시
+        ${t("tripWalkTotal", { n: opt.walkM })}
       </div>
       ${opt.legs.map((leg) => `
         <div class="trip-leg">
           <span class="bus-badge sm" style="background:${leg.color}">${escapeHtml(leg.routeNm)}</span>
           <div style="flex:1;min-width:0;">
-            <div><strong>${escapeHtml(leg.fromStation.name)}</strong> → <strong>${escapeHtml(leg.toStation.name)}</strong></div>
-            <div style="font-size:11px;color:var(--text-muted);">${leg.stopCount}개 정류장 · 약 ${leg.estMin}분</div>
+            <div><strong>${escapeHtml(trStation(leg.fromStation.id, leg.fromStation.name))}</strong> → <strong>${escapeHtml(trStation(leg.toStation.id, leg.toStation.name))}</strong></div>
+            <div style="font-size:11px;color:var(--text-muted);">${t("stopsCount", { n: leg.stopCount })} · ${t("tripApproxMin", { n: leg.estMin })}</div>
           </div>
           <button class="icon-btn" style="padding:3px 7px;font-size:11px;"
-            onclick="event.stopPropagation();openRouteDetail('${leg.routeId}', true)">📡 실시간</button>
+            onclick="event.stopPropagation();openRouteDetail('${leg.routeId}', true)">${t("subRealtime")}</button>
         </div>
       `).join("")}
     </div>
@@ -1249,24 +1326,24 @@ function selectTripOption(idx) {
     if (li === 0) {
       L.circleMarker([leg.fromStation.lat, leg.fromStation.lng], {
         radius: 9, color: "#fff", weight: 3, fillColor: "#16a34a", fillOpacity: 1,
-      }).bindTooltip(`출발: ${leg.fromStation.name}`, { permanent: true, direction: "top" }).addTo(tripLayer);
+      }).bindTooltip(`${t("tripOriginLabel")}: ${trStation(leg.fromStation.id, leg.fromStation.name)}`, { permanent: true, direction: "top" }).addTo(tripLayer);
     }
     if (opt.legs.length > 1 && li === 0) {
       L.circleMarker([leg.toStation.lat, leg.toStation.lng], {
         radius: 8, color: "#fff", weight: 3, fillColor: "#ff6b00", fillOpacity: 1,
-      }).bindTooltip(`환승: ${leg.toStation.name}`, { permanent: true, direction: "right" }).addTo(tripLayer);
+      }).bindTooltip(`${t("tripTransferLabel")}: ${trStation(leg.toStation.id, leg.toStation.name)}`, { permanent: true, direction: "right" }).addTo(tripLayer);
     }
     if (li === opt.legs.length - 1) {
       L.circleMarker([leg.toStation.lat, leg.toStation.lng], {
         radius: 9, color: "#fff", weight: 3, fillColor: "#e53935", fillOpacity: 1,
-      }).bindTooltip(`도착: ${leg.toStation.name}`, { permanent: true, direction: "top" }).addTo(tripLayer);
+      }).bindTooltip(`${t("tripDestLabel")}: ${trStation(leg.toStation.id, leg.toStation.name)}`, { permanent: true, direction: "top" }).addTo(tripLayer);
     }
   });
 
   if (bounds.length >= 2) {
     map.fitBounds(bounds, { padding: [44, 44] });
   }
-  showToast(`경로 표시: 약 ${opt.totalMin}분 (${opt.transfers === 0 ? "직통" : "1회 환승"})`);
+  showToast(`${t("tripApproxMin", { n: opt.totalMin })} (${opt.transfers === 0 ? t("tripDirect") : t("tripTransferLabel")})`);
 }
 
 /* ==========================================================
@@ -1282,9 +1359,9 @@ async function renderRoutesPage() {
   const statsBox = document.getElementById("routesHeroStats");
   if (statsBox && STATE.meta) {
     statsBox.innerHTML = `
-      <div class="stat-badge"><strong>${STATE.meta.routeCount}</strong><span>운행 노선</span></div>
-      <div class="stat-badge"><strong>${STATE.meta.stationCount.toLocaleString()}</strong><span>정류장</span></div>
-      <div class="stat-badge"><strong>${STATE.meta.scheduleGroupCount}</strong><span>웹 시간표</span></div>
+      <div class="stat-badge"><strong>${STATE.meta.routeCount}</strong><span>${t("statRoutes")}</span></div>
+      <div class="stat-badge"><strong>${STATE.meta.stationCount.toLocaleString()}</strong><span>${t("statStations")}</span></div>
+      <div class="stat-badge"><strong>${STATE.meta.scheduleGroupCount}</strong><span>${t("statTimetables")}</span></div>
     `;
   }
 
@@ -1296,17 +1373,17 @@ async function renderRoutesPage() {
     container.innerHTML = `
       <div class="search-box" style="max-width:520px;">
         <input type="text" class="search-input" id="fullRouteSearch"
-          placeholder="노선번호, 출발지, 도착지, 경유지 검색 (예: 101, 애월, 성산, 공항)"
+          placeholder="${escapeHtml(t("searchFullRoutePh"))}"
           value="${escapeHtml(STATE.routesQuery)}" />
       </div>
       <div class="chip-row wrap" style="margin-bottom:14px;">
-        <button class="pill ${!STATE.routesCat ? "active" : ""}" onclick="STATE.routesCat='';renderRoutesPage()">전체 (${STATE.meta?.routeCount || 0})</button>
+        <button class="pill ${!STATE.routesCat ? "active" : ""}" onclick="STATE.routesCat='';renderRoutesPage()">${t("all")} (${STATE.meta?.routeCount || 0})</button>
         ${cats.map((c) => `
           <button class="pill ${STATE.routesCat === c.category ? "active" : ""}" onclick="STATE.routesCat='${c.category}';renderRoutesPage()">
-            <span class="pill-dot" style="background:${c.color}"></span>${c.category} (${c.count})
+            <span class="pill-dot" style="background:${c.color}"></span>${escapeHtml(trCat(c.category))} (${c.count})
           </button>`).join("")}
       </div>
-      <div class="grid-cards" id="fullRoutesGrid"><div class="empty-state">노선 목록 불러오는 중...</div></div>
+      <div class="grid-cards" id="fullRoutesGrid"><div class="empty-state">...</div></div>
     `;
 
     const input = document.getElementById("fullRouteSearch");
@@ -1348,32 +1425,32 @@ function renderBookletSections(container) {
   const sections = STATE.guide?.routeSections || [];
   container.innerHTML = `
     <div class="card" style="margin-bottom:14px;">
-      <div style="font-weight:800;font-size:15px;margin-bottom:8px;">🎨 제주버스 앞자리 노선 색상 분류</div>
+      <div style="font-weight:800;font-size:15px;margin-bottom:8px;">${t("bookletColorTitle")}</div>
       <div class="chip-row wrap" style="margin-bottom:0;">
-        <span class="bus-badge sm" style="background:#E53935">1XX 급행버스</span>
-        <span class="bus-badge sm" style="background:#1E88E5">2XX 일반간선</span>
-        <span class="bus-badge sm" style="background:#2563EB">3XX 제주간선</span>
-        <span class="bus-badge sm" style="background:#16A34A">4XX 제주지선</span>
-        <span class="bus-badge sm" style="background:#0284C7">5XX 서귀포간선</span>
-        <span class="bus-badge sm" style="background:#22C55E">6XX 서귀포지선</span>
-        <span class="bus-badge sm" style="background:#15803D">7XX 읍면지선</span>
-        <span class="bus-badge sm" style="background:#EA580C">810·820 관광지순환</span>
-        <span class="bus-badge sm" style="background:#D97706">600·800 공항리무진</span>
-        <span class="bus-badge sm" style="background:#7C3AED">3000·5000 심야버스</span>
+        <span class="bus-badge sm" style="background:#E53935">1XX ${trCat("급행버스")}</span>
+        <span class="bus-badge sm" style="background:#1E88E5">2XX ${trCat("일반간선")}</span>
+        <span class="bus-badge sm" style="background:#2563EB">3XX ${trCat("제주간선")}</span>
+        <span class="bus-badge sm" style="background:#16A34A">4XX ${trCat("제주지선")}</span>
+        <span class="bus-badge sm" style="background:#0284C7">5XX ${trCat("서귀포간선")}</span>
+        <span class="bus-badge sm" style="background:#22C55E">6XX ${trCat("서귀포지선")}</span>
+        <span class="bus-badge sm" style="background:#15803D">7XX ${trCat("읍면지선")}</span>
+        <span class="bus-badge sm" style="background:#EA580C">810·820 ${trCat("관광지순환")}</span>
+        <span class="bus-badge sm" style="background:#D97706">600·800 ${trCat("공항리무진")}</span>
+        <span class="bus-badge sm" style="background:#7C3AED">3000·5000 ${trCat("심야버스")}</span>
       </div>
     </div>
 
     ${sections.map((sec) => `
       <div class="card" style="margin-bottom:14px;">
-        <div style="font-weight:800;font-size:15px;margin-bottom:10px;">${escapeHtml(sec.title)} (${sec.routes.length}개)</div>
+        <div style="font-weight:800;font-size:15px;margin-bottom:10px;">${escapeHtml(trPhrase(sec.title))} (${sec.routes.length})</div>
         <div class="table-scroll">
           <table class="data-table">
             <thead>
               <tr>
-                <th style="text-align:left;">노선번호</th>
-                <th style="text-align:left;">운행 구간 (출발지 ↔ 도착지)</th>
-                <th style="text-align:left;">비고</th>
-                <th>바로가기</th>
+                <th style="text-align:left;">${t("colRouteNo")}</th>
+                <th style="text-align:left;">${t("colCourse")}</th>
+                <th style="text-align:left;">${t("colNote")}</th>
+                <th>${t("colGo")}</th>
               </tr>
             </thead>
             <tbody>
@@ -1382,10 +1459,10 @@ function renderBookletSections(container) {
                 return `
                   <tr>
                     <td style="text-align:left;font-weight:800;">${escapeHtml(row.routeNo)}</td>
-                    <td style="text-align:left;white-space:normal;min-width:220px;">${escapeHtml(row.course)}</td>
-                    <td style="text-align:left;white-space:normal;color:var(--text-muted);">${escapeHtml(row.note)}</td>
+                    <td style="text-align:left;white-space:normal;min-width:220px;">${escapeHtml(trPhrase(row.course))}</td>
+                    <td style="text-align:left;white-space:normal;color:var(--text-muted);">${escapeHtml(trPhrase(row.note))}</td>
                     <td>
-                      ${tok ? `<button class="icon-btn" style="padding:3px 8px;font-size:11.5px;" onclick="jumpToRouteByNum('${tok}')">지도·실시간</button>` : ""}
+                      ${tok ? `<button class="icon-btn" style="padding:3px 8px;font-size:11.5px;" onclick="jumpToRouteByNum('${tok}')">${t("btnRealtime")}</button>` : ""}
                     </td>
                   </tr>
                 `;
@@ -1399,51 +1476,45 @@ function renderBookletSections(container) {
 }
 
 function renderFareGuide(container) {
+  const trRules = I18N_DICT[I18N.lang]?.transferRules || I18N_DICT.ko.transferRules;
+  const wfRules = I18N_DICT[I18N.lang]?.welfareRules || I18N_DICT.ko.welfareRules;
   container.innerHTML = `
     <div class="fare-grid">
       <div class="card">
-        <h3 style="margin:0 0 10px;font-size:16px;">💳 제주버스 기본 이용요금</h3>
+        <h3 style="margin:0 0 10px;font-size:16px;">${t("fareTitle")}</h3>
         <div class="table-scroll">
           <table class="data-table">
             <thead>
-              <tr><th>유형</th><th>일반 (카드/현금)</th><th>청소년</th><th>어린이</th></tr>
+              <tr><th>${t("fareColType")}</th><th>${t("fareColAdult")}</th><th>${t("fareColYouth")}</th><th>${t("fareColChild")}</th></tr>
             </thead>
             <tbody>
-              <tr><td><strong>간·지선 / 관광순환</strong></td><td>1,150 / 1,200원</td><td>850 / 900원</td><td>350 / 400원</td></tr>
-              <tr><td><strong>급행버스 (20km 기본)</strong></td><td>2,000 / 3,000원</td><td>1,600 / 2,400원</td><td>1,000 / 1,500원</td></tr>
-              <tr><td><strong>급행버스 (최대 40km↑)</strong></td><td>3,000 / 3,000원</td><td>2,400 / 2,400원</td><td>1,500 / 1,500원</td></tr>
-              <tr><td><strong>마을버스 (동복리)</strong></td><td>950 / 1,000원</td><td>750 / 800원</td><td>350 / 400원</td></tr>
-              <tr><td><strong>마을버스 (추자/우도)</strong></td><td>950 / 1,000원</td><td>550 / 600원</td><td>350 / 400원</td></tr>
-              <tr><td><strong>공항리무진 (600/800)</strong></td><td colspan="3">구간별 1,300원 ~ 5,500원 (일반 기준)</td></tr>
+              <tr><td><strong>${t("fareRow1")}</strong></td><td>1,150 / 1,200</td><td>850 / 900</td><td>350 / 400</td></tr>
+              <tr><td><strong>${t("fareRow2")}</strong></td><td>2,000 / 3,000</td><td>1,600 / 2,400</td><td>1,000 / 1,500</td></tr>
+              <tr><td><strong>${t("fareRow3")}</strong></td><td>3,000 / 3,000</td><td>2,400 / 2,400</td><td>1,500 / 1,500</td></tr>
+              <tr><td><strong>${t("fareRow4")}</strong></td><td>950 / 1,000</td><td>750 / 800</td><td>350 / 400</td></tr>
+              <tr><td><strong>${t("fareRow5")}</strong></td><td>950 / 1,000</td><td>550 / 600</td><td>350 / 400</td></tr>
+              <tr><td><strong>${t("fareRow6")}</strong></td><td colspan="3">${t("fareRow6Val")}</td></tr>
             </tbody>
           </table>
         </div>
         <div class="btn-row">
-          <a class="icon-btn" href="https://bus.jeju.go.kr/publicTrafficInformation/download/fast/fee" target="_blank" style="text-decoration:none;">급행 요금표</a>
-          <a class="icon-btn" href="https://bus.jeju.go.kr/publicTrafficInformation/download/600/fee" target="_blank" style="text-decoration:none;">600번 요금표</a>
-          <a class="icon-btn" href="https://bus.jeju.go.kr/publicTrafficInformation/download/800/fee" target="_blank" style="text-decoration:none;">800번 요금표</a>
+          <a class="icon-btn" href="https://bus.jeju.go.kr/publicTrafficInformation/download/fast/fee" target="_blank" style="text-decoration:none;">${trCat("급행버스")} PDF</a>
+          <a class="icon-btn" href="https://bus.jeju.go.kr/publicTrafficInformation/download/600/fee" target="_blank" style="text-decoration:none;">600 PDF</a>
+          <a class="icon-btn" href="https://bus.jeju.go.kr/publicTrafficInformation/download/800/fee" target="_blank" style="text-decoration:none;">800 PDF</a>
         </div>
       </div>
 
       <div class="card">
-        <h3 style="margin:0 0 10px;font-size:16px;">🔄 교통카드 환승할인 핵심규칙</h3>
+        <h3 style="margin:0 0 10px;font-size:16px;">${t("transferTitle")}</h3>
         <ul style="padding-left:18px;margin:0;color:var(--text-sub);line-height:1.7;">
-          <li><strong>하차 태그 후 40분 이내, 최대 2회</strong> 무료·차액 환승 적용</li>
-          <li>간·지선 ↔ 간·지선 환승: <strong>무료 (1,150원 할인)</strong></li>
-          <li>간·지선 → 급행/리무진 환승: <strong>차액 850원만 결제</strong></li>
-          <li>급행/리무진 ↔ 급행/리무진: 성인 1,150원 할인 (추가 거리요금 별도)</li>
-          <li>동일 노선번호 왕복 환승 불가 (읍면지선 702-1/-2, 관광순환 810-1/-2 등 주번호 동일 시 환승 불가)</li>
+          ${trRules.map((r) => `<li>${r}</li>`).join("")}
         </ul>
       </div>
 
       <div class="card">
-        <h3 style="margin:0 0 10px;font-size:16px;">🪪 제주 교통복지카드 100% 면제 대상</h3>
+        <h3 style="margin:0 0 10px;font-size:16px;">${t("welfareTitle")}</h3>
         <ul style="padding-left:18px;margin:0;color:var(--text-sub);line-height:1.7;">
-          <li><strong>어르신</strong>: 제주도 주민등록 만 65세 이상</li>
-          <li><strong>어린이</strong>: 제주도 주민등록 만 6세 ~ 만 12세</li>
-          <li><strong>장애인</strong>: 심한 장애인(보호자 1인 포함) / 심하지 않은 장애인(본인)</li>
-          <li><strong>국가유공자·5·18민주유공자·독립유공자·참전유공자</strong></li>
-          <li>적용노선: 간선·지선·관광지순환·마을버스 (급행·리무진 제외)</li>
+          ${wfRules.map((r) => `<li>${r}</li>`).join("")}
         </ul>
       </div>
     </div>
@@ -1456,9 +1527,9 @@ function renderFareGuide(container) {
 function renderTimetableCategoryChips() {
   const row = document.getElementById("ttCategoryChips");
   if (!row) return;
-  row.innerHTML = GROUTE_TABS.map((t) => `
-    <button class="pill ${STATE.ttCat === t.code ? "active" : ""}" onclick="setTimetableCat('${t.code}')">
-      <span class="pill-dot" style="background:${t.color}"></span>${t.label}
+  row.innerHTML = GROUTE_TABS.map((gt) => `
+    <button class="pill ${STATE.ttCat === gt.code ? "active" : ""}" onclick="setTimetableCat('${gt.code}')">
+      <span class="pill-dot" style="background:${gt.color}"></span>${gt.code === "" ? t("all") : escapeHtml(trCat(gt.label))}
     </button>
   `).join("");
 }
@@ -1541,23 +1612,23 @@ function renderTimetableContent() {
   let nextInfoHtml = "";
   if (primaryTable && stopCols.length) {
     const colIdx = STATE.ttSelectedStopCol;
-    const stopName = primaryTable.headers[colIdx] || "출발";
+    const stopName = trPhrase(primaryTable.headers[colIdx] || t("originStop"));
     const times = primaryTable.rows
       .map((r, ri) => ({ time: r[colIdx], rowIdx: ri, min: parseTimeToMin(r[colIdx]) }))
       .filter((x) => x.min !== null);
     const nextItem = times.find((x) => x.min >= nowMin);
     if (nextItem) {
       const diff = nextItem.min - nowMin;
-      const diffTxt = diff === 0 ? "곧 출발" : diff >= 60 ? `${Math.floor(diff / 60)}시간 ${diff % 60}분 후` : `${diff}분 후 출발`;
+      const diffTxt = diff === 0 ? t("ttDepartSoon") : diff >= 60 ? t("ttHrMinLater", { h: Math.floor(diff / 60), m: diff % 60 }) : t("ttMinLater", { n: diff });
       nextInfoHtml = `
         <div class="next-bus-box">
           <div>
-            <div style="font-size:12px;font-weight:700;color:var(--accent-dark);">📍 ${escapeHtml(stopName)} 기준 다음 출발 버스</div>
+            <div style="font-size:12px;font-weight:700;color:var(--accent-dark);">${escapeHtml(t("ttNextBusLabel", { stop: stopName }))}</div>
             <div class="next-bus-time">${nextItem.time} <span style="font-size:14px;font-weight:700;">(${diffTxt})</span></div>
           </div>
           <div style="font-size:12px;color:var(--text-sub);text-align:right;">
-            <div>첫차 <strong>${times[0]?.time || "-"}</strong> · 막차 <strong>${times[times.length - 1]?.time || "-"}</strong></div>
-            <div>일 총 <strong>${times.length}회</strong> 운행</div>
+            <div><strong>${t("ttFirstLast", { first: times[0]?.time || "-", last: times[times.length - 1]?.time || "-" })}</strong></div>
+            <div>${t("ttDailyTrips", { n: times.length })}</div>
           </div>
         </div>
       `;
@@ -1565,10 +1636,10 @@ function renderTimetableContent() {
       nextInfoHtml = `
         <div class="next-bus-box" style="background:#f1f5f9;border-color:#cbd5e1;">
           <div>
-            <div style="font-size:12px;font-weight:700;color:var(--text-sub);">📍 ${escapeHtml(stopName)} 기준 오늘 운행 종료</div>
-            <div style="font-size:16px;font-weight:800;">내일 첫차 ${times[0].time} 출발</div>
+            <div style="font-size:12px;font-weight:700;color:var(--text-sub);">${escapeHtml(t("ttEndedLabel", { stop: stopName }))}</div>
+            <div style="font-size:16px;font-weight:800;">${t("ttTomorrowFirst", { time: times[0].time })}</div>
           </div>
-          <div style="font-size:12px;color:var(--text-muted);">막차 ${times[times.length - 1].time} · 일 ${times.length}회</div>
+          <div style="font-size:12px;color:var(--text-muted);">${t("ttDailyTrips", { n: times.length })}</div>
         </div>
       `;
     }
@@ -1579,23 +1650,23 @@ function renderTimetableContent() {
       <div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <span class="bus-badge lg" style="background:${d.color}">${escapeHtml(d.name)}</span>
-          <span class="tag">${escapeHtml(d.category)}</span>
+          <span class="tag">${escapeHtml(trCat(d.category))}</span>
           ${sheet.effectiveDate ? `<span class="tag blue">${escapeHtml(sheet.effectiveDate)}</span>` : ""}
         </div>
-        <div style="font-weight:700;margin-top:8px;font-size:14px;">${escapeHtml(sheet.direction)}</div>
-        ${sheet.summaryInfo ? `<div style="font-size:12.5px;color:var(--text-sub);margin-top:3px;">${escapeHtml(sheet.summaryInfo)}</div>` : ""}
+        <div style="font-weight:700;margin-top:8px;font-size:14px;">${escapeHtml(trPhrase(sheet.direction))}</div>
+        ${sheet.summaryInfo ? `<div style="font-size:12.5px;color:var(--text-sub);margin-top:3px;">${escapeHtml(trPhrase(sheet.summaryInfo))}</div>` : ""}
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        ${d.matchingRoutes?.length ? `<button class="icon-btn primary" onclick="openRouteDetail('${d.matchingRoutes[0].id}', true)">📡 실시간 버스위치</button>` : ""}
-        <a class="icon-btn" href="${d.excelUrl}" target="_blank" rel="noopener" style="text-decoration:none;">📥 원본 엑셀</a>
-        <button class="icon-btn" onclick="loadTimetable('${d.gscheduleId}', true)" title="최신 시간표 다시 불러오기">↻</button>
+        ${d.matchingRoutes?.length ? `<button class="icon-btn primary" onclick="openRouteDetail('${d.matchingRoutes[0].id}', true)">${t("ttLiveBtn")}</button>` : ""}
+        <a class="icon-btn" href="${d.excelUrl}" target="_blank" rel="noopener" style="text-decoration:none;">${t("ttOrigExcel")}</a>
+        <button class="icon-btn" onclick="loadTimetable('${d.gscheduleId}', true)">↻</button>
       </div>
     </div>
 
     ${sheet.courseStops ? `
       <details style="background:var(--surface-soft);border:1px solid var(--border);border-radius:10px;padding:9px 12px;margin-bottom:12px;">
-        <summary style="cursor:pointer;font-weight:700;font-size:12.5px;color:var(--text-sub);">🚏 전체 주요 경유 정류장 펼치기</summary>
-        <div style="font-size:12.5px;color:var(--text);margin-top:6px;line-height:1.6;">${escapeHtml(sheet.courseStops)}</div>
+        <summary style="cursor:pointer;font-weight:700;font-size:12.5px;color:var(--text-sub);">${t("ttStopToggle")}</summary>
+        <div style="font-size:12.5px;color:var(--text);margin-top:6px;line-height:1.6;">${escapeHtml(trPhrase(sheet.courseStops))}</div>
       </details>
     ` : ""}
 
@@ -1603,7 +1674,7 @@ function renderTimetableContent() {
     <div class="chip-row wrap" style="margin-bottom:12px;">
       ${d.sheets.map((sh, idx) => `
         <button class="pill ${idx === STATE.ttSheetIdx ? "active" : ""}" onclick="STATE.ttSheetIdx=${idx};STATE.ttSelectedStopCol=null;renderTimetableContent()">
-          ${escapeHtml(sh.sheetName)}
+          ${escapeHtml(trPhrase(sh.sheetName))}
         </button>
       `).join("")}
     </div>
@@ -1613,8 +1684,8 @@ function renderTimetableContent() {
     <!-- View Mode Switch -->
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
       <div class="chip-row wrap" style="margin:0;">
-        <button class="pill ${STATE.ttViewMode === "stop" ? "active" : ""}" onclick="STATE.ttViewMode='stop';renderTimetableContent()">📱 정류장별 빠른보기</button>
-        <button class="pill ${STATE.ttViewMode === "table" ? "active" : ""}" onclick="STATE.ttViewMode='table';renderTimetableContent()">📊 전체 시간표 표 보기</button>
+        <button class="pill ${STATE.ttViewMode === "stop" ? "active" : ""}" onclick="STATE.ttViewMode='stop';renderTimetableContent()">${t("ttModeStop")}</button>
+        <button class="pill ${STATE.ttViewMode === "table" ? "active" : ""}" onclick="STATE.ttViewMode='table';renderTimetableContent()">${t("ttModeTable")}</button>
       </div>
     </div>
 
@@ -1622,7 +1693,7 @@ function renderTimetableContent() {
 
     ${sheet.notes?.length ? `
       <div style="margin-top:14px;padding:10px 12px;background:var(--surface-soft);border-radius:10px;font-size:12px;color:var(--text-sub);">
-        ${sheet.notes.map((n) => `<div>• ${escapeHtml(n)}</div>`).join("")}
+        ${sheet.notes.map((n) => `<div>• ${escapeHtml(trPhrase(n))}</div>`).join("")}
       </div>
     ` : ""}
   `;
@@ -1645,13 +1716,13 @@ function renderStopCardTimetable(sheet, nowMin) {
     let markedNext = false;
     return `
       <div style="margin-bottom:16px;">
-        ${tb.title ? `<div style="font-weight:800;font-size:14px;margin-bottom:8px;color:var(--ocean);">📌 ${escapeHtml(tb.title)}</div>` : ""}
+        ${tb.title ? `<div style="font-weight:800;font-size:14px;margin-bottom:8px;color:var(--ocean);">📌 ${escapeHtml(trPhrase(tb.title))}</div>` : ""}
         ${tbIdx === 0 && tb.timeCols.length > 1 ? `
-          <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">탑승할 정류장을 선택하세요:</div>
+          <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">${t("ttSelectStop")}</div>
           <div class="chip-row wrap" style="margin-bottom:8px;">
             ${tb.timeCols.map((ci) => `
               <button class="pill ${ci === colIdx ? "active" : ""}" onclick="STATE.ttSelectedStopCol=${ci};renderTimetableContent()">
-                ${escapeHtml(tb.headers[ci])}
+                ${escapeHtml(trPhrase(tb.headers[ci]))}
               </button>
             `).join("")}
           </div>
@@ -1665,9 +1736,9 @@ function renderStopCardTimetable(sheet, nowMin) {
               markedNext = true;
             }
             return `
-              <div class="time-chip ${cls}" title="${it.tripNo ? `${it.tripNo}회차` : ""} ${escapeHtml(it.note)}">
+              <div class="time-chip ${cls}" title="${it.tripNo} ${escapeHtml(it.note)}">
                 ${it.time}
-                ${it.note ? `<small>${escapeHtml(it.note.slice(0, 6))}</small>` : (cls === "next" ? "<small>다음차</small>" : "")}
+                ${it.note ? `<small>${escapeHtml(trPhrase(it.note).slice(0, 8))}</small>` : (cls === "next" ? `<small>${t("ttNextChip")}</small>` : "")}
               </div>
             `;
           }).join("")}
@@ -1683,11 +1754,11 @@ function renderFullTableTimetable(sheet, nowMin) {
     let nextRowMarked = false;
     return `
       <div style="margin-bottom:16px;">
-        ${tb.title ? `<div style="font-weight:800;font-size:14px;margin-bottom:6px;color:var(--ocean);">📌 ${escapeHtml(tb.title)}</div>` : ""}
+        ${tb.title ? `<div style="font-weight:800;font-size:14px;margin-bottom:6px;color:var(--ocean);">📌 ${escapeHtml(trPhrase(tb.title))}</div>` : ""}
         <div class="table-scroll" style="max-height:520px;">
           <table class="data-table">
             <thead>
-              <tr>${tb.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join("")}</tr>
+              <tr>${tb.headers.map((h) => `<th>${escapeHtml(trPhrase(h))}</th>`).join("")}</tr>
             </thead>
             <tbody>
               ${tb.rows.map((r) => {
@@ -1751,8 +1822,8 @@ function renderCompaniesView() {
     <div class="company-card">
       <div class="company-header">
         <div>
-          <h3 class="company-name">${escapeHtml(c.name)}</h3>
-          ${c.sub ? `<div style="font-size:12px;color:var(--text-muted);">${escapeHtml(c.sub)}</div>` : ""}
+          <h3 class="company-name">${escapeHtml(trCompany(c.name))}</h3>
+          ${c.sub ? `<div style="font-size:12px;color:var(--text-muted);">${escapeHtml(trPhrase(c.sub))}</div>` : ""}
         </div>
         <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end;">
           ${(c.phones || []).map((p) => `<a class="phone-link" href="tel:${p.split("~")[0]}">📞 ${p}</a>`).join("")}
@@ -1761,7 +1832,7 @@ function renderCompaniesView() {
 
       ${c.expressRoutes?.length ? `
         <div>
-          <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:5px;">급행 · 일반간선 · 관광지순환</div>
+          <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:5px;">${t("compExpressLbl")}</div>
           <div class="route-chip-wrap">
             ${c.expressRoutes.map((rno) => `
               <button class="route-chip" style="background:${guessRouteColor(rno)}" onclick="jumpToRouteByNum('${rno}')">${rno}</button>
@@ -1772,7 +1843,7 @@ function renderCompaniesView() {
 
       ${(c.groups || []).map((g) => `
         <div>
-          <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:5px;">${escapeHtml(g.region || "시내·읍면 노선")}</div>
+          <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:5px;">${escapeHtml(trPhrase(g.region || ""))}</div>
           <div class="route-chip-wrap">
             ${g.routes.map((rno) => `
               <button class="route-chip" style="background:${guessRouteColor(rno)}" onclick="jumpToRouteByNum('${rno}')">${rno}</button>
@@ -1882,8 +1953,8 @@ function renderFavoritesView() {
     box.innerHTML = `
       <div class="card empty-state">
         <div class="emoji">⭐</div>
-        <strong>저장된 즐겨찾기가 없습니다</strong>
-        <p>노선이나 정류소 옆의 ☆ 버튼을 누르면 여기에 저장되어 실시간 도착과 위치를 바로 확인할 수 있습니다.</p>
+        <strong>${t("favEmptyTitle")}</strong>
+        <p>${t("favEmptySub")}</p>
       </div>
     `;
     return;
@@ -1892,26 +1963,26 @@ function renderFavoritesView() {
   box.innerHTML = `
     <div class="fare-grid">
       <div class="card">
-        <h3 style="margin:0 0 12px;font-size:16px;">🚌 즐겨찾기 노선 (${STATE.favRoutes.length})</h3>
+        <h3 style="margin:0 0 12px;font-size:16px;">${t("favRoutesTitle", { n: STATE.favRoutes.length })}</h3>
         ${STATE.favRoutes.length ? STATE.favRoutes.map((r) => `
           <div class="arrival-card" onclick="openRouteDetail('${r.id}', true)">
             <div style="display:flex;align-items:center;gap:10px;min-width:0;">
               <span class="bus-badge" style="background:${r.color}">${escapeHtml(r.name)}</span>
-              <div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(r.course || "실시간 위치 보기")}</div>
+              <div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(trPhrase(r.course || t("btnRealtime")))}</div>
             </div>
-            <button class="icon-btn" onclick="event.stopPropagation();toggleFavRoute('${r.id}')">삭제</button>
+            <button class="icon-btn" onclick="event.stopPropagation();toggleFavRoute('${r.id}')">${t("deleteBtn")}</button>
           </div>
-        `).join("") : `<div style="color:var(--text-muted);font-size:13px;">저장된 노선이 없습니다.</div>`}
+        `).join("") : `<div style="color:var(--text-muted);font-size:13px;">${t("favEmptyTitle")}</div>`}
       </div>
 
       <div class="card">
-        <h3 style="margin:0 0 12px;font-size:16px;">🚏 즐겨찾기 정류소 (${STATE.favStations.length})</h3>
+        <h3 style="margin:0 0 12px;font-size:16px;">${t("favStationsTitle", { n: STATE.favStations.length })}</h3>
         ${STATE.favStations.length ? STATE.favStations.map((s) => `
           <div class="arrival-card" onclick="openStationDetail('${s.id}', false)">
-            <div style="font-weight:700;font-size:14px;">🚏 ${escapeHtml(s.name)}</div>
-            <button class="icon-btn" onclick="event.stopPropagation();toggleFavStation('${s.id}', '${escapeHtml(s.name)}')">삭제</button>
+            <div style="font-weight:700;font-size:14px;">🚏 ${escapeHtml(trStation(s.id, s.name))}</div>
+            <button class="icon-btn" onclick="event.stopPropagation();toggleFavStation('${s.id}', '${escapeHtml(s.name)}')">${t("deleteBtn")}</button>
           </div>
-        `).join("") : `<div style="color:var(--text-muted);font-size:13px;">저장된 정류소가 없습니다.</div>`}
+        `).join("") : `<div style="color:var(--text-muted);font-size:13px;">${t("favEmptyTitle")}</div>`}
       </div>
     </div>
   `;

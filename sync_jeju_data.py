@@ -344,6 +344,35 @@ def fetch_guide_catalog() -> dict[str, Any]:
     }
 
 
+def fetch_station_i18n() -> dict[str, list[str]]:
+    print("[6/6] Fetching official EN/ZH/JA station names from bus.jeju.go.kr...")
+    resp = SESSION.post(
+        f"{JEJU_WEB}/data/search/stationListByBounds",
+        data={
+            "southWestLat": "33.0",
+            "southWestLng": "126.0",
+            "northEastLat": "34.1",
+            "northEastLng": "127.1",
+        },
+        verify=False,
+        timeout=30,
+    )
+    resp.raise_for_status()
+    items = resp.json()
+    i18n: dict[str, list[str]] = {}
+    for it in items:
+        sid = str(it.get("stationId") or "").strip()
+        if not sid:
+            continue
+        en = (it.get("stationEngNm") or "").strip()
+        zh = (it.get("stationChnNm") or "").strip()
+        ja = (it.get("stationJpnNm") or "").strip()
+        if en or zh or ja:
+            i18n[sid] = [en, zh, ja]
+    print(f"    -> Multilingual station names: {len(i18n)}")
+    return i18n
+
+
 def _extract_route_tokens(text: str) -> list[str]:
     if not text:
         return []
@@ -366,6 +395,7 @@ def sync_all() -> dict[str, Any]:
     route_stations = fetch_route_stations(set(routes.keys()), set(stations.keys()))
     schedule_groups = fetch_schedule_groups()
     guide = fetch_guide_catalog()
+    station_i18n = fetch_station_i18n()
 
     # Enrich routes with actual first/last station names if missing
     for rid, r in routes.items():
@@ -392,6 +422,7 @@ def sync_all() -> dict[str, Any]:
     (DATA_DIR / "route_stations.json").write_text(json.dumps(route_stations, ensure_ascii=False), encoding="utf-8")
     (DATA_DIR / "schedule_groups.json").write_text(json.dumps(schedule_groups, ensure_ascii=False), encoding="utf-8")
     (DATA_DIR / "guide_catalog.json").write_text(json.dumps(guide, ensure_ascii=False, indent=2), encoding="utf-8")
+    (DATA_DIR / "station_i18n.json").write_text(json.dumps(station_i18n, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (DATA_DIR / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print("\n=== SYNC COMPLETE ===")

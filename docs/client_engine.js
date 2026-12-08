@@ -316,8 +316,13 @@ async function staticApiRouter(urlStr) {
 
     const stMatched = new Set();
     if (ql && !/^\d[\d-]*$/.test(ql)) {
+      const iMap = typeof I18N !== "undefined" ? I18N.stationMap : null;
       for (const st of CLIENT_ENGINE.stationsList) {
-        if (st.name.toLowerCase().includes(ql)) {
+        let hitSt = st.name.toLowerCase().includes(ql);
+        if (!hitSt && iMap && iMap[st.id]) {
+          hitSt = iMap[st.id].some((nm) => nm && nm.toLowerCase().includes(ql));
+        }
+        if (hitSt) {
           for (const rid of CLIENT_ENGINE.stationToRoutes[st.id] || []) stMatched.add(rid);
         }
       }
@@ -535,14 +540,19 @@ function _sliceRoadSegment(roadPts, fromSt, toSt) {
       const hubs = [...CLIENT_ENGINE.stationsList].sort((a, b) => (b.routeCount || 0) - (a.routeCount || 0));
       return { total: hubs.length, items: hubs.slice(0, limit) };
     }
-    const matched = CLIENT_ENGINE.stationsList.filter(
-      (st) => st.name.toLowerCase().includes(ql) || (st.mobiNum && st.mobiNum.includes(ql)) || st.id === ql
-    );
+    const iMap = typeof I18N !== "undefined" ? I18N.stationMap : null;
+    const matched = CLIENT_ENGINE.stationsList.filter((st) => {
+      if (st.name.toLowerCase().includes(ql) || (st.mobiNum && st.mobiNum.includes(ql)) || st.id === ql) return true;
+      if (iMap && iMap[st.id]) {
+        return iMap[st.id].some((nm) => nm && nm.toLowerCase().includes(ql));
+      }
+      return false;
+    });
     matched.sort((a, b) => {
-      const al = a.name.toLowerCase();
-      const bl = b.name.toLowerCase();
-      const ra = al === ql ? 0 : al.startsWith(ql) ? 1 : 2;
-      const rb = bl === ql ? 0 : bl.startsWith(ql) ? 1 : 2;
+      const aName = (typeof trStation === "function" ? trStation(a.id, a.name) : a.name).toLowerCase();
+      const bName = (typeof trStation === "function" ? trStation(b.id, b.name) : b.name).toLowerCase();
+      const ra = aName === ql || a.name.toLowerCase() === ql ? 0 : aName.startsWith(ql) || a.name.toLowerCase().startsWith(ql) ? 1 : 2;
+      const rb = bName === ql || b.name.toLowerCase() === ql ? 0 : bName.startsWith(ql) || b.name.toLowerCase().startsWith(ql) ? 1 : 2;
       return ra - rb || (b.routeCount || 0) - (a.routeCount || 0);
     });
     return { total: matched.length, items: matched.slice(0, limit) };

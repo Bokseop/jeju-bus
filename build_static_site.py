@@ -98,10 +98,10 @@ def build_docs() -> None:
     DOCS_SCHED_DIR.mkdir(parents=True, exist_ok=True)
 
     # 1. Copy base data files (compact JSON)
-    for fname in ("meta.json", "stations.json", "routes.json", "route_stations.json", "schedule_groups.json", "guide_catalog.json", "polylines.json"):
+    for fname in ("meta.json", "stations.json", "routes.json", "route_stations.json", "schedule_groups.json", "guide_catalog.json", "polylines.json", "station_i18n.json"):
         src = DATA_DIR / fname
         if src.exists():
-            if fname == "polylines.json":
+            if fname in ("polylines.json", "station_i18n.json"):
                 shutil.copy2(src, DOCS_DATA_DIR / fname)
             else:
                 obj = json.loads(src.read_text(encoding="utf-8"))
@@ -130,10 +130,12 @@ def build_docs() -> None:
     ver = datetime.now().strftime("%Y%m%d%H%M%S")
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     html = html.replace('href="/static/styles.css"', f'href="./styles.css?v={ver}"')
+    html = html.replace('src="/static/i18n.js"', f'src="./i18n.js?v={ver}"')
     html = html.replace('src="/static/client_engine.js"', f'src="./client_engine.js?v={ver}"')
     html = html.replace('src="/static/app.js"', f'src="./app.js?v={ver}"')
     (DOCS_DIR / "index.html").write_text(html, encoding="utf-8")
     shutil.copy2(STATIC_DIR / "styles.css", DOCS_DIR / "styles.css")
+    shutil.copy2(STATIC_DIR / "i18n.js", DOCS_DIR / "i18n.js")
     shutil.copy2(STATIC_DIR / "client_engine.js", DOCS_DIR / "client_engine.js")
     shutil.copy2(STATIC_DIR / "app.js", DOCS_DIR / "app.js")
     # Prevent GitHub Pages Jekyll from ignoring files

@@ -672,6 +672,14 @@ def get_guide() -> dict[str, Any]:
     return STORE.guide
 
 
+@app.get("/api/station-i18n")
+def get_station_i18n() -> Any:
+    p = DATA_DIR / "station_i18n.json"
+    if not p.exists():
+        return {}
+    return FileResponse(str(p), media_type="application/json")
+
+
 @app.get("/api/trip/search")
 def search_trip(
     fromId: str = Query(""),
