@@ -17,6 +17,8 @@ const CLIENT_ENGINE = {
   proxyBase: (localStorage.getItem("jejubus_proxy_url") || "").replace(/\/+$/, ""),
   tagoKey: (localStorage.getItem("jejubus_tago_key") || DEFAULT_TAGO_KEY).trim(),
   polylineCache: {},
+  polylinesEncoded: null,
+  polylinesPromise: null,
   meta: null,
   stations: {},
   stationsList: [],
@@ -353,11 +355,85 @@ async function staticApiRouter(urlStr) {
     return { total: out.length, items: out.slice(0, limit) };
   }
 
+function _decodePolyline(str) {
+  let index = 0, lat = 0, lng = 0;
+  const coords = [];
+  const len = str.length;
+  while (index < len) {
+    let b, shift = 0, result = 0;
+    do {
+      b = str.charCodeAt(index++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20);
+    lat += (result & 1) ? ~(result >> 1) : (result >> 1);
+
+    shift = 0; result = 0;
+    do {
+      b = str.charCodeAt(index++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20);
+    lng += (result & 1) ? ~(result >> 1) : (result >> 1);
+
+    coords.push([lat / 1e5, lng / 1e5]);
+  }
+  return coords;
+}
+
+async function _ensurePolylinesLoaded() {
+  if (CLIENT_ENGINE.polylinesEncoded) return CLIENT_ENGINE.polylinesEncoded;
+  if (!CLIENT_ENGINE.polylinesPromise) {
+    CLIENT_ENGINE.polylinesPromise = fetch("./data/polylines.json")
+      .then((r) => (r.ok ? r.json() : {}))
+      .catch(() => ({}))
+      .then((data) => {
+        CLIENT_ENGINE.polylinesEncoded = data || {};
+        return CLIENT_ENGINE.polylinesEncoded;
+      });
+  }
+  return CLIENT_ENGINE.polylinesPromise;
+}
+
+async function _getRoadPolylinePoints(rid) {
+  if (CLIENT_ENGINE.polylineCache[rid]) return CLIENT_ENGINE.polylineCache[rid].points;
+  const mapEnc = await _ensurePolylinesLoaded();
+  const enc = mapEnc[rid];
+  if (enc) {
+    const pts = _decodePolyline(enc);
+    if (pts.length >= 2) {
+      CLIENT_ENGINE.polylineCache[rid] = { routeId: rid, source: "jeju_road_links", count: pts.length, points: pts };
+      return pts;
+    }
+  }
+  return null;
+}
+
+function _sliceRoadSegment(roadPts, fromSt, toSt) {
+  if (!roadPts || roadPts.length < 2) return null;
+  let bestFrom = 0, bestFromD = Infinity;
+  for (let i = 0; i < roadPts.length; i++) {
+    const d = (roadPts[i][0] - fromSt.lat) ** 2 + (roadPts[i][1] - fromSt.lng) ** 2;
+    if (d < bestFromD) { bestFromD = d; bestFrom = i; }
+  }
+  let bestTo = roadPts.length - 1, bestToD = Infinity;
+  for (let i = bestFrom; i < roadPts.length; i++) {
+    const d = (roadPts[i][0] - toSt.lat) ** 2 + (roadPts[i][1] - toSt.lng) ** 2;
+    if (d < bestToD) { bestToD = d; bestTo = i; }
+  }
+  if (bestTo <= bestFrom) return null;
+  return roadPts.slice(bestFrom, bestTo + 1);
+}
+
   // 6) /api/routes/{id}/polyline
   m = path.match(/^\/api\/routes\/([^/]+)\/polyline$/);
   if (m) {
     const rid = m[1];
     if (CLIENT_ENGINE.polylineCache[rid]) return CLIENT_ENGINE.polylineCache[rid];
+    const roadPts = await _getRoadPolylinePoints(rid);
+    if (roadPts && roadPts.length >= 2) {
+      return CLIENT_ENGINE.polylineCache[rid];
+    }
     if (CLIENT_ENGINE.proxyBase) {
       try {
         const r = await fetch(`${CLIENT_ENGINE.proxyBase}/api/routes/${rid}/polyline`);
@@ -603,9 +679,21 @@ async function staticApiRouter(urlStr) {
     };
   }
 
-  // 13) /api/trip/search (Full Direct + 1-Transfer Client Pathfinder!)
+  // 13) /api/trip/search (Full Direct + 1-Transfer Client Pathfinder with Road Polylines!)
   if (path === "/api/trip/search") {
-    return _searchTripStatic(sp.get("fromId") || "", sp.get("toId") || "");
+    const res = _searchTripStatic(sp.get("fromId") || "", sp.get("toId") || "");
+    // Upgrade leg polylines to road-following curves asynchronously
+    await _ensurePolylinesLoaded();
+    for (const opt of [...res.direct, ...res.transfers]) {
+      for (const leg of opt.legs) {
+        const roadPts = await _getRoadPolylinePoints(leg.routeId);
+        const seg = _sliceRoadSegment(roadPts, leg.fromStation, leg.toStation);
+        if (seg && seg.length >= 2) {
+          leg.coords = seg;
+        }
+      }
+    }
+    return res;
   }
 
   throw new Error(`알 수 없는 경로: ${path}`);

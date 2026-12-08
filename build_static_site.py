@@ -98,11 +98,14 @@ def build_docs() -> None:
     DOCS_SCHED_DIR.mkdir(parents=True, exist_ok=True)
 
     # 1. Copy base data files (compact JSON)
-    for fname in ("meta.json", "stations.json", "routes.json", "route_stations.json", "schedule_groups.json", "guide_catalog.json"):
+    for fname in ("meta.json", "stations.json", "routes.json", "route_stations.json", "schedule_groups.json", "guide_catalog.json", "polylines.json"):
         src = DATA_DIR / fname
         if src.exists():
-            obj = json.loads(src.read_text(encoding="utf-8"))
-            (DOCS_DATA_DIR / fname).write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            if fname == "polylines.json":
+                shutil.copy2(src, DOCS_DATA_DIR / fname)
+            else:
+                obj = json.loads(src.read_text(encoding="utf-8"))
+                (DOCS_DATA_DIR / fname).write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
     routes_dict = json.loads((DATA_DIR / "routes.json").read_text(encoding="utf-8"))
     routes_list = list(routes_dict.values())
