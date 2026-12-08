@@ -126,11 +126,12 @@ def build_docs() -> None:
             if i % 40 == 0 or i == len(schedule_groups):
                 print(f"  progress: {i}/{len(schedule_groups)} (ok={ok_cnt}, fail={len(fail_list)})")
 
-    # 3. Copy frontend files into docs/ with relative paths so it works at /jeju-bus/ or /
+    # 3. Copy frontend files into docs/ with relative paths + cache-busting version
+    ver = datetime.now().strftime("%Y%m%d%H%M%S")
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    html = html.replace('href="/static/styles.css"', 'href="./styles.css"')
-    html = html.replace('src="/static/client_engine.js"', 'src="./client_engine.js"')
-    html = html.replace('src="/static/app.js"', 'src="./app.js"')
+    html = html.replace('href="/static/styles.css"', f'href="./styles.css?v={ver}"')
+    html = html.replace('src="/static/client_engine.js"', f'src="./client_engine.js?v={ver}"')
+    html = html.replace('src="/static/app.js"', f'src="./app.js?v={ver}"')
     (DOCS_DIR / "index.html").write_text(html, encoding="utf-8")
     shutil.copy2(STATIC_DIR / "styles.css", DOCS_DIR / "styles.css")
     shutil.copy2(STATIC_DIR / "client_engine.js", DOCS_DIR / "client_engine.js")
