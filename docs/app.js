@@ -1506,6 +1506,9 @@ async function loadTimetable(gscheduleId, forceRefresh = false) {
 
   const viewer = document.getElementById("ttViewer");
   viewer.innerHTML = `<div class="empty-state"><div class="emoji">⏳</div>공식 시간표 엑셀을 웹 화면으로 자동 변환하고 있습니다...</div>`;
+  if (window.innerWidth <= 900) {
+    viewer.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   try {
     const data = await apiGet(`/api/schedules/${gscheduleId}${forceRefresh ? "?refresh=true" : ""}`);
