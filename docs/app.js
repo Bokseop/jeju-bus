@@ -108,14 +108,18 @@ async function loadMeta() {
     STATE.meta = await apiGet("/api/meta");
     const m = STATE.meta;
     const isStatic = typeof CLIENT_ENGINE !== "undefined" && CLIENT_ENGINE.isStatic;
+    const hasGas = typeof CLIENT_ENGINE !== "undefined" && Boolean(CLIENT_ENGINE.gasUrl);
+    const modeLabel = !isStatic ? "실시간 API 연동" : hasGas ? "실시간 GAS 연동됨" : "웹 배포 모드";
     document.getElementById("metaSummary").textContent =
-      `노선 ${m.routeCount.toLocaleString()}개 · 정류장 ${m.stationCount.toLocaleString()}개 · ${isStatic ? "웹 배포 모드" : "실시간 API 연동"}`;
+      `노선 ${m.routeCount.toLocaleString()}개 · 정류장 ${m.stationCount.toLocaleString()}개 · ${modeLabel}`;
     document.getElementById("ttGroupCount").textContent = m.scheduleGroupCount || 220;
     if (isStatic) {
       const btn = document.getElementById("btnSync");
       if (btn) {
-        btn.title = "실시간 버스위치용 API 서버 URL 연결";
-        btn.innerHTML = `<span class="sync-dot" style="background:#0284c7"></span><span class="sync-label">실시간 서버 연결</span>`;
+        btn.title = "Google Apps Script 실시간 버스 GPS 연결 설정";
+        btn.innerHTML = hasGas
+          ? `<span class="sync-dot" style="background:#16a34a"></span><span class="sync-label">실시간 연결됨</span>`
+          : `<span class="sync-dot" style="background:#0284c7"></span><span class="sync-label">⚡ 실시간 연결</span>`;
       }
     }
   } catch (e) {
@@ -151,17 +155,7 @@ async function loadSchedulesList() {
 
 async function syncBisData() {
   if (typeof CLIENT_ENGINE !== "undefined" && CLIENT_ENGINE.isStatic) {
-    const cur = CLIENT_ENGINE.proxyBase || "";
-    const entered = window.prompt(
-      "실시간 버스 GPS 서버(Render/Cloudflare/로컬 FastAPI) 주소를 입력하면 GitHub Pages에서도 실시간 버스위치가 연동됩니다.\n(비우고 확인 시 정적 웹 모드 유지)",
-      cur
-    );
-    if (entered === null) return;
-    const clean = entered.trim().replace(/\/+$/, "");
-    CLIENT_ENGINE.proxyBase = clean;
-    if (clean) localStorage.setItem("jejubus_proxy_url", clean);
-    else localStorage.removeItem("jejubus_proxy_url");
-    window.location.reload();
+    openGasModal();
     return;
   }
   const btn = document.getElementById("btnSync");
@@ -613,12 +607,13 @@ function renderRouteDetailPanel(isRealtimeFocus) {
         <div class="live-banner-left">
           <span class="pulse-dot" style="background:#38bdf8"></span>
           <div>
-            <strong>정적 웹 모드 (GitHub Pages)</strong>
-            <div style="font-size:11px;opacity:0.85;">실시간 GPS는 공식 BIS 또는 백엔드 서버 연결 시 활성화</div>
+            <strong>정적 웹 모드 (실시간 미연결)</strong>
+            <div style="font-size:11px;opacity:0.85;">Google Apps Script 1분 연결로 무료 실시간 GPS 활성화</div>
           </div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0;">
-          <a class="icon-btn primary" style="padding:4px 8px;font-size:11px;text-decoration:none;" href="https://bus.jeju.go.kr/search/realTimeBusLocation" target="_blank" rel="noopener">공식 실시간↗</a>
+          <button class="icon-btn primary" style="padding:4px 8px;font-size:11px;" onclick="openGasModal()">⚡ 실시간 연결</button>
+          <a class="icon-btn" style="padding:4px 8px;font-size:11px;text-decoration:none;" href="https://bus.jeju.go.kr/search/realTimeBusLocation" target="_blank" rel="noopener">공식↗</a>
         </div>
       ` : `
         <div class="live-banner-left">
@@ -979,13 +974,24 @@ async function loadStationArrivalsView(stationId, moveMap) {
       </div>
 
       <div class="live-banner">
-        <div class="live-banner-left">
-          <span class="pulse-dot" style="background:${liveCount > 0 ? "#22c55e" : "#94a3b8"}"></span>
-          <div>
-            <strong>도착 예정 버스 ${liveCount}대</strong>
-            <div style="font-size:11px;opacity:0.8;">${data.updatedAt} 기준 · 15초마다 자동 갱신</div>
+        ${data.staticMode ? `
+          <div class="live-banner-left">
+            <span class="pulse-dot" style="background:#38bdf8"></span>
+            <div>
+              <strong>경유 노선 ${data.arrivals.length}개 (실시간 미연결)</strong>
+              <div style="font-size:11px;opacity:0.85;">Google Apps Script 연결 시 실시간 도착예정 표시</div>
+            </div>
           </div>
-        </div>
+          <button class="icon-btn primary" style="padding:4px 8px;font-size:11px;flex-shrink:0;" onclick="openGasModal()">⚡ 연결</button>
+        ` : `
+          <div class="live-banner-left">
+            <span class="pulse-dot" style="background:${liveCount > 0 ? "#22c55e" : "#94a3b8"}"></span>
+            <div>
+              <strong>도착 예정 버스 ${liveCount}대</strong>
+              <div style="font-size:11px;opacity:0.8;">${data.updatedAt} 기준 · 15초마다 자동 갱신</div>
+            </div>
+          </div>
+        `}
       </div>
 
       ${data.arrivals.length ? data.arrivals.map((a) => `
@@ -1915,4 +1921,161 @@ function escapeHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+/* ==========================================================
+   9) GOOGLE APPS SCRIPT REALTIME PROXY MODAL
+   ========================================================== */
+const GAS_CODE_TEMPLATE = `const JEJU_WEB = "https://bus.jeju.go.kr";
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  const action = String(p.action || "ping");
+  try {
+    if (action === "ping") {
+      return jsonOut({ ok: true, service: "jeju-bus-gas", time: new Date().toISOString() });
+    }
+    if (action === "realtime") {
+      const lineId = String(p.lineId || "").trim();
+      if (!lineId) return jsonOut({ ok: false, error: "lineId required" });
+      const res = postJeju("/data/search/getRealTimeBusPositionByLineId", { lineId: lineId });
+      return jsonOut({ ok: true, updatedAt: kstTime(), buses: Array.isArray(res) ? res : [] });
+    }
+    if (action === "arrivals") {
+      const stationId = String(p.stationId || "").trim();
+      if (!stationId) return jsonOut({ ok: false, error: "stationId required" });
+      const res = postJeju("/data/search/arriveScheduleAndTransitLineByStationId", { stationId: stationId, type: "1" });
+      return jsonOut({ ok: true, updatedAt: kstTime(), routeInfoList: (res && res.routeInfoList) || [] });
+    }
+    if (action === "polyline") {
+      const lineId = String(p.lineId || "").trim();
+      if (!lineId) return jsonOut({ ok: false, error: "lineId required" });
+      const raw = postJeju("/data/search/getLinkInfoByLineId", { lineId: lineId });
+      const pts = [];
+      if (Array.isArray(raw) && raw.length > 0) {
+        const step = Math.max(1, Math.floor(raw.length / 800));
+        for (let i = 0; i < raw.length; i++) {
+          if (i % step !== 0 && i !== raw.length - 1) continue;
+          const lat = parseFloat(raw[i].localY), lng = parseFloat(raw[i].localX);
+          if (lat > 32.5 && lng > 125.5) pts.push([Math.round(lat * 1e6) / 1e6, Math.round(lng * 1e6) / 1e6]);
+        }
+      }
+      return jsonOut({ ok: true, points: pts });
+    }
+    return jsonOut({ ok: false, error: "unknown action" });
+  } catch (err) {
+    return jsonOut({ ok: false, error: String(err) });
+  }
+}
+
+function postJeju(path, payload) {
+  const resp = UrlFetchApp.fetch(JEJU_WEB + path, {
+    method: "post",
+    payload: payload,
+    headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://bus.jeju.go.kr/" },
+    validateHttpsCertificates: false,
+    muteHttpExceptions: true
+  });
+  const txt = resp.getContentText("UTF-8");
+  return txt && txt.trim() ? JSON.parse(txt) : [];
+}
+
+function kstTime() {
+  return Utilities.formatDate(new Date(), "Asia/Seoul", "HH:mm:ss");
+}
+
+function jsonOut(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}`;
+
+function openGasModal() {
+  const modal = document.getElementById("gasModalBackdrop");
+  const input = document.getElementById("gasUrlInput");
+  const status = document.getElementById("gasStatusMsg");
+  if (!modal) return;
+  input.value = (typeof CLIENT_ENGINE !== "undefined" && CLIENT_ENGINE.gasUrl) ? CLIENT_ENGINE.gasUrl : "";
+  status.textContent = input.value ? "✅ 현재 Google Apps Script 실시간 프록시가 연결되어 있습니다." : "";
+  status.style.color = "#15803d";
+  modal.classList.add("open");
+}
+
+function closeGasModal() {
+  document.getElementById("gasModalBackdrop")?.classList.remove("open");
+}
+
+async function copyGasScriptCode() {
+  try {
+    await navigator.clipboard.writeText(GAS_CODE_TEMPLATE);
+    const st = document.getElementById("gasStatusMsg");
+    if (st) {
+      st.textContent = "📋 Code.gs 전체 코드가 복사되었습니다! script.google.com에 붙여넣어 배포하세요.";
+      st.style.color = "#0284c7";
+    }
+    showToast("Code.gs 복사 완료!");
+  } catch (_) {
+    window.prompt("아래 코드를 복사하세요:", GAS_CODE_TEMPLATE);
+  }
+}
+
+async function saveAndTestGasUrl() {
+  const input = document.getElementById("gasUrlInput");
+  const st = document.getElementById("gasStatusMsg");
+  const url = (input?.value || "").trim();
+  if (!url || !url.startsWith("https://script.google.com/macros/s/")) {
+    st.textContent = "⚠️ https://script.google.com/macros/s/.../exec 형식의 웹 앱 URL을 입력해 주세요.";
+    st.style.color = "#dc2626";
+    return;
+  }
+  st.textContent = "⏳ Google Apps Script 연결 테스트 중...";
+  st.style.color = "#475569";
+  try {
+    const sep = url.includes("?") ? "&" : "?";
+    const res = await fetch(`${url}${sep}action=ping`, { redirect: "follow" });
+    const data = await res.json();
+    if (!data || !data.ok) throw new Error("응답 오류");
+    CLIENT_ENGINE.gasUrl = url;
+    localStorage.setItem("jejubus_gas_url", url);
+    st.textContent = "✅ 연결 성공! 실시간 버스 GPS와 정류소 도착정보가 활성화되었습니다.";
+    st.style.color = "#15803d";
+    await loadMeta();
+    if (STATE.selectedRouteId) openRouteDetail(STATE.selectedRouteId, STATE.mapTab === "realtime");
+    else if (STATE.selectedStationId) openStationDetail(STATE.selectedStationId, true);
+    showToast("실시간 버스 GPS가 연결되었습니다!");
+    setTimeout(closeGasModal, 1000);
+  } catch (e) {
+    st.textContent = "❌ 연결 실패: 배포 시 '액세스 권한이 있는 사용자: 모든 사용자'로 설정했는지 확인해 주세요.";
+    st.style.color = "#dc2626";
+  }
+}
+
+async function copyShareableGasLink() {
+  const url = (document.getElementById("gasUrlInput")?.value || CLIENT_ENGINE.gasUrl || "").trim();
+  if (!url) {
+    showToast("먼저 웹 앱 URL을 입력해 주세요.");
+    return;
+  }
+  const shareUrl = `${window.location.origin}${window.location.pathname}?gas=${encodeURIComponent(url)}`;
+  try {
+    await navigator.clipboard.writeText(shareUrl);
+    const st = document.getElementById("gasStatusMsg");
+    if (st) {
+      st.textContent = "📱 모바일 공유 링크가 복사되었습니다! 이 링크로 접속하면 설정 없이 바로 실시간 연동됩니다.";
+      st.style.color = "#0284c7";
+    }
+    showToast("공유 링크 복사 완료!");
+  } catch (_) {
+    window.prompt("공유 링크:", shareUrl);
+  }
+}
+
+function clearGasUrl() {
+  CLIENT_ENGINE.gasUrl = "";
+  localStorage.removeItem("jejubus_gas_url");
+  document.getElementById("gasUrlInput").value = "";
+  const st = document.getElementById("gasStatusMsg");
+  if (st) {
+    st.textContent = "연결이 해제되었습니다.";
+    st.style.color = "#64748b";
+  }
+  loadMeta();
 }

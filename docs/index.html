@@ -176,6 +176,40 @@
     <button class="m-nav-btn" data-view="favorites" onclick="switchView('favorites')"><span class="ico">⭐</span><span>즐겨찾기</span></button>
   </nav>
 
+  <!-- GOOGLE APPS SCRIPT REALTIME SETUP MODAL -->
+  <div class="gas-modal-backdrop" id="gasModalBackdrop" onclick="if(event.target===this)closeGasModal()">
+    <div class="gas-modal">
+      <div class="gas-modal-head">
+        <h3>⚡ 무료 실시간 버스 GPS 연결 (Google Apps Script)</h3>
+        <button class="icon-btn" onclick="closeGasModal()">✕</button>
+      </div>
+      <div class="gas-steps">
+        <div style="font-weight:800;color:var(--text);margin-bottom:6px;">외부 호스팅·카드 등록 없이 구글 계정만으로 1분 만에 영구 무료 연결</div>
+        <ol>
+          <li>아래 <strong>📋 Code.gs 복사</strong> 버튼 클릭 후 <strong>script.google.com</strong>에서 <b>[새 프로젝트]</b> 생성</li>
+          <li>기존 코드를 지우고 붙여넣기 → <code>Ctrl+S</code> 저장</li>
+          <li>우측 상단 <b>[배포] → [새 배포] → 유형: [웹 앱]</b> 선택<br/>
+              · 실행 주체: <b>나</b> / 액세스 권한: <b>모든 사용자</b> → [배포]</li>
+          <li>생성된 <b>웹 앱 URL</b> (<code>https://script.google.com/macros/s/.../exec</code>)을 아래에 붙여넣고 저장!</li>
+        </ol>
+        <div class="btn-row" style="margin-top:10px;">
+          <button class="icon-btn primary" onclick="copyGasScriptCode()">📋 Code.gs 복사</button>
+          <a class="icon-btn" href="https://script.google.com/home/start" target="_blank" rel="noopener" style="text-decoration:none;">🔗 Google Apps Script 열기 ↗</a>
+        </div>
+      </div>
+
+      <label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:6px;">배포된 Google Apps Script 웹 앱 URL</label>
+      <input type="url" class="search-input" id="gasUrlInput" placeholder="https://script.google.com/macros/s/AKfycb.../exec" />
+      <div class="gas-status-msg" id="gasStatusMsg"></div>
+
+      <div class="btn-row" style="margin-top:12px;">
+        <button class="icon-btn primary" style="flex:1;justify-content:center;" onclick="saveAndTestGasUrl()">✅ 연결 테스트 & 저장</button>
+        <button class="icon-btn" onclick="copyShareableGasLink()">📱 모바일 공유링크 복사</button>
+        <button class="icon-btn" onclick="clearGasUrl()" style="color:var(--danger);">연결 해제</button>
+      </div>
+    </div>
+  </div>
+
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="./client_engine.js"></script>
   <script src="./app.js"></script>

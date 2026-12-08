@@ -6,11 +6,16 @@
    instant pre-parsed JSON timetables.
    ========================================================== */
 
+// 기본 Google Apps Script 웹앱 URL (배포 후 여기에 넣으면 모든 접속자에게 자동 적용)
+const DEFAULT_GAS_URL = "";
+
 const CLIENT_ENGINE = {
   ready: false,
   loadingPromise: null,
   isStatic: false,
   proxyBase: (localStorage.getItem("jejubus_proxy_url") || "").replace(/\/+$/, ""),
+  gasUrl: (localStorage.getItem("jejubus_gas_url") || DEFAULT_GAS_URL).trim(),
+  polylineCache: {},
   meta: null,
   stations: {},
   stationsList: [],
@@ -24,17 +29,39 @@ const CLIENT_ENGINE = {
   routeCompanyMap: {},
   routeScheduleMap: {},
   spatialGrid: {},
+  hasLiveRealtime() {
+    return !this.isStatic || Boolean(this.gasUrl) || Boolean(this.proxyBase);
+  },
 };
 
-// Allow passing ?api=https://my-proxy.workers.dev in URL
+// Allow passing ?gas=https://script.google.com/macros/s/.../exec or ?api=... in URL
 (() => {
   const sp = new URLSearchParams(window.location.search);
+  const gasParam = sp.get("gas");
+  if (gasParam) {
+    CLIENT_ENGINE.gasUrl = gasParam.trim();
+    localStorage.setItem("jejubus_gas_url", CLIENT_ENGINE.gasUrl);
+  }
   const apiParam = sp.get("api");
   if (apiParam) {
-    CLIENT_ENGINE.proxyBase = apiParam.replace(/\/+$/, "");
-    localStorage.setItem("jejubus_proxy_url", CLIENT_ENGINE.proxyBase);
+    if (apiParam.includes("script.google.com")) {
+      CLIENT_ENGINE.gasUrl = apiParam.trim();
+      localStorage.setItem("jejubus_gas_url", CLIENT_ENGINE.gasUrl);
+    } else {
+      CLIENT_ENGINE.proxyBase = apiParam.replace(/\/+$/, "");
+      localStorage.setItem("jejubus_proxy_url", CLIENT_ENGINE.proxyBase);
+    }
   }
 })();
+
+async function _fetchGas(params) {
+  if (!CLIENT_ENGINE.gasUrl) return null;
+  const qs = new URLSearchParams(params).toString();
+  const sep = CLIENT_ENGINE.gasUrl.includes("?") ? "&" : "?";
+  const res = await fetch(`${CLIENT_ENGINE.gasUrl}${sep}${qs}`, { redirect: "follow" });
+  if (!res.ok) throw new Error(`GAS HTTP ${res.status}`);
+  return res.json();
+}
 
 function _haversineM(lat1, lng1, lat2, lng2) {
   const R = 6371000;
@@ -318,7 +345,17 @@ async function staticApiRouter(urlStr) {
   m = path.match(/^\/api\/routes\/([^/]+)\/polyline$/);
   if (m) {
     const rid = m[1];
-    // Try custom live proxy if configured
+    if (CLIENT_ENGINE.polylineCache[rid]) return CLIENT_ENGINE.polylineCache[rid];
+    if (CLIENT_ENGINE.gasUrl) {
+      try {
+        const g = await _fetchGas({ action: "polyline", lineId: rid });
+        if (g && g.ok && Array.isArray(g.points) && g.points.length >= 2) {
+          const out = { routeId: rid, source: "gas_jeju_bis", count: g.points.length, points: g.points };
+          CLIENT_ENGINE.polylineCache[rid] = out;
+          return out;
+        }
+      } catch (_) {}
+    }
     if (CLIENT_ENGINE.proxyBase) {
       try {
         const r = await fetch(`${CLIENT_ENGINE.proxyBase}/api/routes/${rid}/polyline`);
@@ -337,13 +374,47 @@ async function staticApiRouter(urlStr) {
   m = path.match(/^\/api\/routes\/([^/]+)\/realtime$/);
   if (m) {
     const rid = m[1];
+    if (CLIENT_ENGINE.gasUrl) {
+      try {
+        const g = await _fetchGas({ action: "realtime", lineId: rid });
+        if (g && g.ok) {
+          const stopIdxMap = CLIENT_ENGINE.routeStopIndex[rid] || {};
+          const totalStops = (CLIENT_ENGINE.routeStations[rid] || []).length;
+          const buses = (g.buses || []).map((b) => {
+            const currSid = String(b.currStationId || "");
+            const stInfo = CLIENT_ENGINE.stations[currSid] || {};
+            const lat = parseFloat(b.localY || stInfo.lat || 0) || 0;
+            const lng = parseFloat(b.localX || stInfo.lng || 0) || 0;
+            return {
+              plateNo: b.plateNo || "",
+              vhId: b.vhId || "",
+              lowPlate: ["Y", "1", "TRUE"].includes(String(b.lowPlateTp || "").toUpperCase()),
+              currStationId: currSid,
+              currStationNm: b.currStationNm || stInfo.name || "",
+              stopIndex: stopIdxMap[currSid] ?? -1,
+              totalStops,
+              lat: Math.round(lat * 1e6) / 1e6,
+              lng: Math.round(lng * 1e6) / 1e6,
+            };
+          }).sort((a, b) => a.stopIndex - b.stopIndex);
+          return {
+            routeId: rid,
+            updatedAt: g.updatedAt || new Date().toTimeString().slice(0, 8),
+            source: "gas_jeju_bis",
+            staticMode: false,
+            count: buses.length,
+            buses,
+          };
+        }
+      } catch (_) {}
+    }
     if (CLIENT_ENGINE.proxyBase) {
       try {
         const r = await fetch(`${CLIENT_ENGINE.proxyBase}/api/routes/${rid}/realtime`);
         if (r.ok) return r.json();
       } catch (_) {}
     }
-    // Static GitHub Pages mode: return graceful status so UI shows timetable-assisted info + live BIS link
+    // Static GitHub Pages mode without GAS connected yet
     return {
       routeId: rid,
       updatedAt: new Date().toTimeString().slice(0, 8),
@@ -429,14 +500,68 @@ async function staticApiRouter(urlStr) {
   m = path.match(/^\/api\/stations\/([^/]+)\/arrivals$/);
   if (m) {
     const sid = m[1];
+    const st = CLIENT_ENGINE.stations[sid];
+    if (!st) throw new Error("정류소를 찾을 수 없습니다.");
+
+    if (CLIENT_ENGINE.gasUrl) {
+      try {
+        const g = await _fetchGas({ action: "arrivals", stationId: sid });
+        if (g && g.ok) {
+          const arrivals = [];
+          const seen = new Set();
+          for (const r of g.routeInfoList || []) {
+            const rid = String(r.routeId || "");
+            const rl = CLIENT_ENGINE.routes[rid] || {};
+            const predMin = parseInt(r.predictTravTm || 0, 10) || 0;
+            const remSt = parseInt(r.remainStation || 0, 10) || 0;
+            const currNm = r.currStationNm || "";
+            const hasEta = predMin > 0 || remSt > 0 || Boolean(currNm);
+            seen.add(rid);
+            arrivals.push({
+              routeId: rid,
+              routeNum: String(r.routeNum || rl.num || ""),
+              routeNm: String(r.routeNm || rl.name || ""),
+              category: rl.category || r.busTypeStr || "버스",
+              color: rl.color || "#2563EB",
+              dstNm: r.dstNm || rl.dstNm || r.routeSubNm || "",
+              orgtNm: r.orgtNm || rl.orgtNm || "",
+              predictMin: predMin,
+              remainStation: remSt,
+              currStationNm: currNm,
+              lowPlate: ["Y", "1"].includes(String(r.lowPlateTp || "").toUpperCase()),
+              hasEta,
+              scheduleId: rl.scheduleId || "",
+            });
+          }
+          for (const rid of CLIENT_ENGINE.stationToRoutes[sid] || []) {
+            if (seen.has(rid)) continue;
+            const rl = CLIENT_ENGINE.routes[rid];
+            if (!rl) continue;
+            arrivals.push({
+              routeId: rl.id, routeNum: rl.num, routeNm: rl.name,
+              category: rl.category, color: rl.color, dstNm: rl.dstNm, orgtNm: rl.orgtNm,
+              predictMin: 0, remainStation: 0, currStationNm: "", lowPlate: false, hasEta: false,
+              scheduleId: rl.scheduleId || "",
+            });
+          }
+          arrivals.sort((a, b) => (a.hasEta ? 0 : 1) - (b.hasEta ? 0 : 1) || (a.hasEta ? a.predictMin : 9999) - (b.hasEta ? b.predictMin : 9999) || a.routeNm.localeCompare(b.routeNm));
+          return {
+            station: st,
+            live: true,
+            staticMode: false,
+            updatedAt: g.updatedAt || new Date().toTimeString().slice(0, 8),
+            arrivals,
+          };
+        }
+      } catch (_) {}
+    }
+
     if (CLIENT_ENGINE.proxyBase) {
       try {
         const r = await fetch(`${CLIENT_ENGINE.proxyBase}/api/stations/${sid}/arrivals`);
         if (r.ok) return r.json();
       } catch (_) {}
     }
-    const st = CLIENT_ENGINE.stations[sid];
-    if (!st) throw new Error("정류소를 찾을 수 없습니다.");
     const arrivals = (CLIENT_ENGINE.stationToRoutes[sid] || [])
       .map((rid) => CLIENT_ENGINE.routes[rid])
       .filter(Boolean)
