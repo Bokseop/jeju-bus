@@ -50,6 +50,7 @@ let routeLayer = null;
 let busLayer = null;
 let tripLayer = null;
 let userLocLayer = null;
+let selectedStopLayer = null;
 let userWatchId = null;
 let lastUserPos = null;
 let toastTimer = null;
@@ -326,6 +327,7 @@ function initMap() {
   routeLayer = L.layerGroup().addTo(map);
   busLayer = L.layerGroup().addTo(map);
   tripLayer = L.layerGroup().addTo(map);
+  selectedStopLayer = L.layerGroup().addTo(map);
   userLocLayer = L.layerGroup().addTo(map);
 
   map.on("moveend", () => {
@@ -404,7 +406,7 @@ async function refreshViewportStops() {
           if (STATE.tripFrom && STATE.tripTo) runTripSearch();
           return;
         }
-        openStationDetail(st.id, false);
+        openStationDetail(st.id, true);
       });
       stopsLayer.addLayer(marker);
     });
@@ -690,7 +692,7 @@ function drawRouteOnMap(detail, poly, rt) {
       fillOpacity: 1,
     });
     cm.bindTooltip(`${idx + 1}. ${trStation(st.id, st.name)}`, { direction: "top" });
-    cm.on("click", () => openStationDetail(st.id, false));
+    cm.on("click", () => openStationDetail(st.id, true));
     routeLayer.addLayer(cm);
   });
 
@@ -848,14 +850,40 @@ function closeRouteDetail() {
 
 function focusBusOnMap(lat, lng, plate) {
   if (!lat || !lng) return;
-  map.setView([lat, lng], 15);
-  showToast(`🚌 ${plate} 위치로 이동`);
+  if (map.getZoom() >= 15) map.panTo([lat, lng], { animate: true });
+  else map.setView([lat, lng], 15, { animate: true });
+  showToast(`🚌 ${plate}`);
   if (window.innerWidth <= 900) toggleMobileMap(true);
 }
 
 function focusStopAndArrivals(stationId, lat, lng) {
-  map.setView([lat, lng], 15);
-  openStationDetail(stationId, false);
+  if (lat && lng) {
+    if (map.getZoom() >= 15) map.panTo([lat, lng], { animate: true });
+    else map.setView([lat, lng], 15, { animate: true });
+  }
+  openStationDetail(stationId, true);
+}
+
+function highlightSelectedStop(st) {
+  if (!selectedStopLayer) return;
+  selectedStopLayer.clearLayers();
+  if (!st || !st.lat || !st.lng) return;
+  L.circleMarker([st.lat, st.lng], {
+    radius: 13,
+    color: "#ff6b00",
+    weight: 3,
+    fillColor: "#ff6b00",
+    fillOpacity: 0.2,
+    interactive: false,
+  }).addTo(selectedStopLayer);
+  L.circleMarker([st.lat, st.lng], {
+    radius: 6,
+    color: "#ffffff",
+    weight: 2.5,
+    fillColor: "#ff6b00",
+    fillOpacity: 1,
+    interactive: false,
+  }).addTo(selectedStopLayer);
 }
 
 function startRealtimePolling(routeId, isRealtimeFocus) {
@@ -1103,8 +1131,10 @@ async function loadStationArrivalsView(stationId, moveMap) {
   try {
     const data = await apiGet(`/api/stations/${stationId}/arrivals`);
     const st = data.station;
+    highlightSelectedStop(st);
     if (moveMap && st.lat && st.lng) {
-      map.setView([st.lat, st.lng], 15);
+      if (map.getZoom() >= 15) map.panTo([st.lat, st.lng], { animate: true });
+      else map.setView([st.lat, st.lng], 15, { animate: true });
     }
 
     const isFav = STATE.favStations.some((f) => f.id === st.id);
