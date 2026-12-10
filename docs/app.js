@@ -49,6 +49,9 @@ let stopsLayer = null;
 let routeLayer = null;
 let busLayer = null;
 let tripLayer = null;
+let userLocLayer = null;
+let userWatchId = null;
+let lastUserPos = null;
 let toastTimer = null;
 
 const GROUTE_TABS = [
@@ -323,6 +326,7 @@ function initMap() {
   routeLayer = L.layerGroup().addTo(map);
   busLayer = L.layerGroup().addTo(map);
   tripLayer = L.layerGroup().addTo(map);
+  userLocLayer = L.layerGroup().addTo(map);
 
   map.on("moveend", () => {
     if (STATE.showStopsLayer) refreshViewportStops();
@@ -409,33 +413,106 @@ async function refreshViewportStops() {
   }
 }
 
-function locateUser() {
-  if (!navigator.geolocation) {
-    showToast("이 브라우저는 GPS 위치 기능을 지원하지 않습니다.");
+function renderUserLocationOnMap(lat, lng, accuracy = 35) {
+  if (!userLocLayer) return;
+  lastUserPos = { lat, lng, accuracy: Math.round(accuracy || 35) };
+  userLocLayer.clearLayers();
+
+  // Translucent blue GPS accuracy halo ring
+  const radius = Math.min(Math.max(accuracy || 35, 18), 260);
+  L.circle([lat, lng], {
+    radius,
+    color: "#3b82f6",
+    weight: 1.5,
+    opacity: 0.55,
+    fillColor: "#3b82f6",
+    fillOpacity: 0.14,
+    interactive: false,
+  }).addTo(userLocLayer);
+
+  // Glowing pulsing blue "My Location" dot
+  const icon = L.divIcon({
+    className: "",
+    html: `<div class="user-loc-wrap"><div class="user-loc-pulse"></div><div class="user-loc-dot"></div></div>`,
+    iconSize: [22, 22],
+    iconAnchor: [11, 11],
+  });
+  const marker = L.marker([lat, lng], { icon, zIndexOffset: 1200 }).addTo(userLocLayer);
+  marker.bindPopup(`
+    <div style="min-width:165px;">
+      <strong>${t("myLocTitle")}</strong><br/>
+      <small style="color:#64748b;">${t("myLocAcc", { m: lastUserPos.accuracy })}</small>
+      <div style="margin-top:8px;">
+        <button class="icon-btn primary" style="width:100%;justify-content:center;font-size:11.5px;padding:5px 8px;"
+          onclick="useMyLocationAsTripOrigin()">${t("myLocSetOrigin")}</button>
+      </div>
+    </div>
+  `);
+
+  document.getElementById("btnLocateUser")?.classList.add("loc-active");
+}
+
+function startUserLocationWatch() {
+  if (!navigator.geolocation || userWatchId !== null) return;
+  userWatchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      renderUserLocationOnMap(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+    },
+    () => {},
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+  );
+}
+
+async function useMyLocationAsTripOrigin() {
+  if (!lastUserPos) {
+    locateUser(false);
     return;
   }
-  showToast("현재 위치를 확인하는 중...");
+  try {
+    const res = await apiGet(`/api/stations/nearby?lat=${lastUserPos.lat}&lng=${lastUserPos.lng}&radius=1500&limit=1`);
+    if (res.items && res.items.length > 0) {
+      const st = res.items[0];
+      setTripPoint("from", st.id, st.name, st.lat, st.lng);
+      showToast(`${t("tripOriginLabel")}: ${trStation(st.id, st.name)} (${st.distanceM}m)`);
+    } else {
+      showToast(t("noStations"));
+    }
+  } catch (_) {}
+}
+
+function locateUser(fromMapBtn = false) {
+  if (!navigator.geolocation) {
+    showToast(t("myLocUnsupported"));
+    return;
+  }
+  showToast(t("myLocChecking"));
   navigator.geolocation.getCurrentPosition(
     async (pos) => {
-      const { latitude, longitude } = pos.coords;
-      map.setView([latitude, longitude], 15);
+      const { latitude, longitude, accuracy } = pos.coords;
+      renderUserLocationOnMap(latitude, longitude, accuracy);
+      startUserLocationWatch();
+      map.setView([latitude, longitude], 16);
+      if (STATE.showStopsLayer) refreshViewportStops();
+
       try {
-        const res = await apiGet(`/api/stations/nearby?lat=${latitude}&lng=${longitude}&radius=1200&limit=12`);
-        STATE.mapTab = "station";
-        STATE.selectedStationId = null;
-        document.querySelectorAll(".sub-tab").forEach((b) => b.classList.toggle("active", b.dataset.sub === "station"));
-        renderStationListCustom(res.items || [], "내 주변 정류소");
-        showToast(`주변 정류소 ${(res.items || []).length}개를 찾았습니다.`);
+        const res = await apiGet(`/api/stations/nearby?lat=${latitude}&lng=${longitude}&radius=1200&limit=15`);
+        const items = res.items || [];
+        if (!fromMapBtn || window.innerWidth > 900) {
+          STATE.mapTab = "station";
+          STATE.selectedStationId = null;
+          document.querySelectorAll(".sub-tab").forEach((b) => b.classList.toggle("active", b.dataset.sub === "station"));
+          renderStationListCustom(items, t("nearbyStationsTitle"));
+        }
+        showToast(t("myLocFound", { n: items.length }));
       } catch (e) {
-        showToast("주변 정류소를 불러오지 못했습니다.");
+        showToast(t("myLocFound", { n: 0 }));
       }
     },
     () => {
-      // Default to Jeju City Hall if GPS denied
       map.setView([33.4996, 126.5312], 15);
-      showToast("위치 권한이 없어 제주시청 중심으로 이동했습니다.");
+      showToast(t("myLocDenied"));
     },
-    { timeout: 8000 }
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
   );
 }
 
@@ -1122,6 +1199,7 @@ function renderTripTab() {
         <span class="trip-dot origin"></span>
         <input type="text" class="search-input" id="tripFromInput" placeholder="${escapeHtml(t("tripFromPh"))}"
           value="${escapeHtml(fromDisp)}" />
+        <button class="icon-btn" onclick="locateOriginForTrip()" title="${escapeHtml(t("mapNearby"))}">${t("myLocShortBtn")}</button>
         <button class="icon-btn" onclick="startTripMapPick('from')">📍</button>
       </div>
       <div class="trip-input-row">
@@ -1163,8 +1241,26 @@ function renderTripTab() {
 function startTripMapPick(which) {
   STATE.tripPickMode = which;
   renderTripTab();
-  showToast(`지도에서 ${which === "from" ? "출발지" : "도착지"}를 클릭하세요.`);
+  showToast(t("tripPickHint", { which: which === "from" ? t("tripOriginLabel") : t("tripDestLabel") }));
   if (window.innerWidth <= 900) toggleMobileMap(true);
+}
+
+function locateOriginForTrip() {
+  if (!navigator.geolocation) {
+    showToast(t("myLocUnsupported"));
+    return;
+  }
+  showToast(t("myLocChecking"));
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      renderUserLocationOnMap(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+      startUserLocationWatch();
+      map.setView([pos.coords.latitude, pos.coords.longitude], 15);
+      await useMyLocationAsTripOrigin();
+    },
+    () => showToast(t("myLocDenied")),
+    { enableHighAccuracy: true, timeout: 10000 }
+  );
 }
 
 function swapTripPoints() {

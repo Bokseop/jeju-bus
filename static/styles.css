@@ -945,6 +945,53 @@ button, input, select {
   border-width: 3.5px;
 }
 
+/* Pulsing blue "My Location" GPS dot (Naver/Kakao/Google Maps style) */
+.user-loc-wrap {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.user-loc-pulse {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(37, 99, 235, 0.35);
+  animation: userLocRipple 2s ease-out infinite;
+}
+
+.user-loc-dot {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #2563eb;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.55);
+  z-index: 2;
+}
+
+@keyframes userLocRipple {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+.map-ctrl-btn.loc-active {
+  background: #2563eb;
+  color: #fff;
+  border-color: #1d4ed8;
+}
+
 /* ===== FULL PAGE VIEWS (ROUTES, TIMETABLE, COMPANIES, FAVORITES) ===== */
 .page-scroll {
   width: 100%;

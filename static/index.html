@@ -68,7 +68,7 @@
       <div class="map-wrap">
         <div id="map"></div>
         <div class="map-floating-controls">
-          <button class="map-ctrl-btn" data-i18n="mapNearby" onclick="locateUser()" title="내 위치 주변 정류소 찾기">📍 내 주변</button>
+          <button class="map-ctrl-btn" id="btnLocateUser" data-i18n="mapNearby" onclick="locateUser(true)" title="현재 내 위치 표시 및 주변 정류소 찾기">📍 현재위치</button>
           <button class="map-ctrl-btn active" id="btnToggleStops" data-i18n="mapStops" onclick="toggleMapStops()" title="지도 위 정류소 표시/숨김">🚏 정류소</button>
           <button class="map-ctrl-btn" data-i18n="mapWholeJeju" onclick="resetJejuView()" title="제주 전도 보기">🏝️ 제주전체</button>
         </div>
