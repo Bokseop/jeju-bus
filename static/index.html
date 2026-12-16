@@ -17,6 +17,9 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
+  <!-- Solid opaque iOS standalone status-bar shield (prevents iOS progressive blur/haze over map) -->
+  <div class="ios-status-bar-bg" aria-hidden="true"></div>
+
   <!-- DESKTOP HEADER (Hidden on mobile map view so map stays full-bleed like KakaoMap/Google Maps) -->
   <header class="app-header" id="appHeader">
     <div class="brand" onclick="switchView('map')">

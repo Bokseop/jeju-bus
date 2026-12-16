@@ -52,6 +52,23 @@ body {
   touch-action: manipulation;
 }
 
+.ios-status-bar-bg {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top, 0px);
+  background: #ffffff;
+  z-index: 9999;
+  pointer-events: none;
+}
+
+@media (display-mode: standalone) {
+  .ios-status-bar-bg {
+    border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+  }
+}
+
 button, input, select {
   font-family: inherit;
 }
