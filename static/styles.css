@@ -1589,12 +1589,19 @@ button, input, select {
   }
 
   .m-nav-btn .ico {
-    font-size: 20px;
-    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
   }
 
   .m-nav-btn.active {
     color: var(--accent);
+  }
+
+  .m-nav-btn.active .ico svg {
+    stroke-width: 2.4;
   }
 
   /* Full pages on mobile */
