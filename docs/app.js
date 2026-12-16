@@ -78,6 +78,7 @@ const isMobile = () => window.innerWidth <= 900;
 
 /* ===== INIT ===== */
 document.addEventListener("DOMContentLoaded", async () => {
+  syncMobileHeaderMode();
   initMap();
   initSearchInputs();
   initBottomSheetGestures();
