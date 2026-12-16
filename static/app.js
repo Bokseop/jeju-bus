@@ -106,6 +106,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 function syncMobileHeaderMode() {
   const onMapWorkspace = STATE.view === "map" || STATE.view === "trip";
   document.body.classList.toggle("mobile-map-mode", isMobile() && onMapWorkspace);
+  document.body.classList.toggle("mobile-trip-mode", isMobile() && STATE.view === "trip");
 }
 
 /* ===== LANGUAGE ===== */
@@ -289,9 +290,11 @@ function setSheetState(nextState) {
 }
 
 function cycleSheetState() {
-  if (STATE.sheetState === "peek") setSheetState("half");
-  else if (STATE.sheetState === "half") setSheetState("full");
-  else setSheetState("peek");
+  if (STATE.sheetState === "peek") {
+    setSheetState(STATE.panelMode === "trip" && !STATE.tripResults ? "full" : "half");
+  } else {
+    setSheetState("peek");
+  }
 }
 
 function updateSheetPeekHeader() {
@@ -321,6 +324,7 @@ function initBottomSheetGestures() {
   if (!handle) return;
   let startY = 0;
   let moved = false;
+  let lastTouchEndTs = 0;
 
   handle.addEventListener("touchstart", (e) => {
     startY = e.touches[0].clientY;
@@ -332,6 +336,7 @@ function initBottomSheetGestures() {
   }, { passive: true });
 
   handle.addEventListener("touchend", (e) => {
+    lastTouchEndTs = Date.now();
     const dy = e.changedTouches[0].clientY - startY;
     if (!moved) {
       cycleSheetState();
@@ -348,6 +353,7 @@ function initBottomSheetGestures() {
 
   handle.addEventListener("click", () => {
     if (!isMobile()) return;
+    if (Date.now() - lastTouchEndTs < 450) return;
     cycleSheetState();
   });
 }
