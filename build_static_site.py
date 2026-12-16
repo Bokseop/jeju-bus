@@ -129,15 +129,18 @@ def build_docs() -> None:
     # 3. Copy frontend files into docs/ with relative paths + cache-busting version
     ver = datetime.now().strftime("%Y%m%d%H%M%S")
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    html = html.replace('href="/static/manifest.json"', 'href="./manifest.json"')
+    html = html.replace('href="/static/apple-touch-icon.png"', 'href="./apple-touch-icon.png"')
+    html = html.replace('href="/static/icon-192.png"', 'href="./icon-192.png"')
     html = html.replace('href="/static/styles.css"', f'href="./styles.css?v={ver}"')
     html = html.replace('src="/static/i18n.js"', f'src="./i18n.js?v={ver}"')
     html = html.replace('src="/static/client_engine.js"', f'src="./client_engine.js?v={ver}"')
     html = html.replace('src="/static/app.js"', f'src="./app.js?v={ver}"')
     (DOCS_DIR / "index.html").write_text(html, encoding="utf-8")
-    shutil.copy2(STATIC_DIR / "styles.css", DOCS_DIR / "styles.css")
-    shutil.copy2(STATIC_DIR / "i18n.js", DOCS_DIR / "i18n.js")
-    shutil.copy2(STATIC_DIR / "client_engine.js", DOCS_DIR / "client_engine.js")
-    shutil.copy2(STATIC_DIR / "app.js", DOCS_DIR / "app.js")
+    for asset in ("styles.css", "i18n.js", "client_engine.js", "app.js", "manifest.json", "icon-192.png", "icon-512.png", "apple-touch-icon.png"):
+        src_a = STATIC_DIR / asset
+        if src_a.exists():
+            shutil.copy2(src_a, DOCS_DIR / asset)
     # Prevent GitHub Pages Jekyll from ignoring files
     (DOCS_DIR / ".nojekyll").write_text("", encoding="utf-8")
 

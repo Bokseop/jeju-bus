@@ -2,29 +2,36 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>제주버스 스마트 통합안내 — 실시간 위치 · 노선 · 시간표 · 길찾기</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="제주버스" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>제주버스 — 실시간 위치 · 길찾기 · 시간표</title>
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <!-- TOP HEADER -->
-  <header class="app-header">
+  <!-- DESKTOP HEADER (Hidden on mobile map view so map stays full-bleed like KakaoMap/Google Maps) -->
+  <header class="app-header" id="appHeader">
     <div class="brand" onclick="switchView('map')">
       <div class="brand-icon">🚌</div>
       <div class="brand-text">
-        <h1 data-i18n="brandTitle">제주버스 스마트 안내</h1>
-        <span id="metaSummary">제주 BIS 공식 API 실시간 연동 중...</span>
+        <h1 data-i18n="brandTitle">제주버스</h1>
+        <span id="metaSummary">실시간 TAGO 연동</span>
       </div>
     </div>
 
     <nav class="desktop-nav" aria-label="주 메뉴">
-      <button class="nav-btn active" data-view="map" data-i18n="navMap" onclick="switchView('map')">🗺️ 지도·검색</button>
-      <button class="nav-btn" data-view="routes" data-i18n="navRoutes" onclick="switchView('routes')">📖 전체노선·책자</button>
-      <button class="nav-btn" data-view="timetable" data-i18n="navTimetable" onclick="switchView('timetable')">🕒 버스 시간표</button>
-      <button class="nav-btn" data-view="companies" data-i18n="navCompanies" onclick="switchView('companies')">🏢 운수업체</button>
-      <button class="nav-btn" data-view="favorites" data-i18n="navFavorites" onclick="switchView('favorites')">⭐ 즐겨찾기</button>
+      <button class="nav-btn active" data-view="map" data-i18n="navMap" onclick="switchView('map')">🗺️ 지도</button>
+      <button class="nav-btn" data-view="trip" data-i18n="navTrip" onclick="switchView('trip')">🧭 길찾기</button>
+      <button class="nav-btn" data-view="timetable" data-i18n="navTimetable" onclick="switchView('timetable')">🕒 시간표</button>
+      <button class="nav-btn" data-view="hub" data-i18n="navHub" onclick="switchView('hub')">⭐ 저장·안내</button>
     </nav>
 
     <div class="header-actions">
@@ -34,89 +41,91 @@
         <option value="zh">🇨🇳 中文</option>
         <option value="ja">🇯🇵 日本語</option>
       </select>
-      <button class="sync-pill" id="btnSync" onclick="syncBisData()" title="실시간 API 설정">
-        <span class="sync-dot"></span>
-        <span class="sync-label">BIS 동기화</span>
-      </button>
     </div>
   </header>
 
-  <!-- MAIN CONTENT -->
+  <!-- MAIN SHELL (flex: 1 — automatically fits between header & iOS safe-area bottom nav) -->
   <main class="app-main">
-    <!-- 1. MAP & SEARCH WORKSPACE -->
+    <!-- 1. MAP + UNIFIED SEARCH & TRIP WORKSPACE -->
     <section id="view-map" class="view-section map-workspace active">
-      <aside class="side-panel" id="sidePanel">
-        <div class="sub-tabs" role="tablist">
-          <button class="sub-tab active" data-sub="line" data-i18n="subLine" onclick="switchMapTab('line')">🚌 노선</button>
-          <button class="sub-tab" data-sub="station" data-i18n="subStation" onclick="switchMapTab('station')">📍 정류소</button>
-          <button class="sub-tab" data-sub="trip" data-i18n="subTrip" onclick="switchMapTab('trip')">🧭 출도착</button>
-          <button class="sub-tab" data-sub="realtime" data-i18n="subRealtime" onclick="switchMapTab('realtime')">📡 실시간</button>
+      <!-- MOBILE FLOATING SEARCH BAR (KakaoMap / Google Maps style) -->
+      <div class="mobile-floating-bar" id="mobileFloatingBar">
+        <div class="floating-search-pill">
+          <span class="f-search-ico">🔍</span>
+          <input type="text" id="mobileSearchInput" class="f-search-input"
+            placeholder="노선번호, 정류소 검색 (예: 101, 공항)"
+            autocomplete="off" />
+          <button class="f-clear-btn" id="mobileSearchClear" onclick="clearUnifiedSearch()" aria-label="Clear">✕</button>
+          <select id="mobileLangSelect" class="f-lang-select" aria-label="Language" onchange="setLanguage(this.value)">
+            <option value="ko">KO</option>
+            <option value="en">EN</option>
+            <option value="zh">中文</option>
+            <option value="ja">日本</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- DESKTOP LEFT PANEL / MOBILE 3-STATE BOTTOM SHEET -->
+      <aside class="side-panel sheet-peek" id="sidePanel">
+        <!-- Mobile drag/tap grab handle -->
+        <div class="sheet-handle-area" id="sheetHandleArea">
+          <div class="sheet-grab-bar"></div>
+          <div class="sheet-peek-header" id="sheetPeekHeader"></div>
+        </div>
+
+        <!-- Desktop unified search bar (hidden on mobile because floating bar handles search) -->
+        <div class="desktop-panel-top" id="desktopPanelTop">
+          <div class="search-box" style="margin-bottom:0;">
+            <input type="text" class="search-input" id="unifiedSearchInput"
+              placeholder="노선번호 또는 정류소 검색 (예: 101, 공항, 함덕)"
+              autocomplete="off" />
+            <button class="search-clear" id="unifiedSearchClear" onclick="clearUnifiedSearch()">✕</button>
+          </div>
         </div>
 
         <div class="panel-body" id="mapPanelBody">
-          <!-- Dynamically rendered per sub-tab -->
+          <!-- Dynamically rendered: Unified Search / Route Detail / Station Arrivals / Trip Planner -->
         </div>
 
         <div class="panel-source-footer" id="panelSourceFooter">
           <strong>출처:</strong>
-          <a href="https://bus.jeju.go.kr" target="_blank" rel="noopener">제주특별자치도 버스정보시스템(BIS)</a> ·
-          <a href="https://www.data.go.kr" target="_blank" rel="noopener">국토교통부 국가대중교통정보센터(TAGO)·공공데이터포털</a> ·
-          <a href="https://www.openstreetmap.org" target="_blank" rel="noopener">OpenStreetMap</a>
+          <a href="https://bus.jeju.go.kr" target="_blank" rel="noopener">제주특별자치도 BIS</a> ·
+          <a href="https://www.data.go.kr" target="_blank" rel="noopener">국토교통부 TAGO</a> ·
+          <a href="https://www.openstreetmap.org" target="_blank" rel="noopener">OSM</a>
         </div>
       </aside>
 
+      <!-- INTERACTIVE LEAFLET MAP -->
       <div class="map-wrap">
         <div id="map"></div>
-        <div class="map-floating-controls">
-          <button class="map-ctrl-btn" id="btnLocateUser" data-i18n="mapNearby" onclick="locateUser(true)" title="현재 내 위치 표시 및 주변 정류소 찾기">📍 현재위치</button>
-          <button class="map-ctrl-btn active" id="btnToggleStops" data-i18n="mapStops" onclick="toggleMapStops()" title="지도 위 정류소 표시/숨김">🚏 정류소</button>
-          <button class="map-ctrl-btn" data-i18n="mapWholeJeju" onclick="resetJejuView()" title="제주 전도 보기">🏝️ 제주전체</button>
+        <!-- KakaoMap / Google Maps Circular Icon FABs -->
+        <div class="map-fab-stack" id="mapFabStack">
+          <button class="map-fab" id="btnLocateUser" onclick="locateUser(true)" title="현재위치" aria-label="현재위치">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/><circle cx="12" cy="12" r="7"/></svg>
+          </button>
+          <button class="map-fab active" id="btnToggleStops" onclick="toggleMapStops()" title="정류소 표시" aria-label="정류소 표시">
+            <span style="font-size:17px;line-height:1;">🚏</span>
+          </button>
+          <button class="map-fab" onclick="resetJejuView()" title="제주 전체보기" aria-label="제주 전체보기">
+            <span style="font-size:16px;line-height:1;">🏝️</span>
+          </button>
         </div>
         <div class="map-status-toast" id="mapToast"></div>
       </div>
-
-      <button class="mobile-map-toggle" id="mobileMapToggle" onclick="toggleMobileMap()">
-        🗺️ 지도 보기
-      </button>
     </section>
 
-    <!-- 2. FULL ROUTES & DIGITAL ROUTE BOOKLET -->
-    <section id="view-routes" class="view-section">
-      <div class="page-scroll">
-        <div class="page-container">
-          <div class="page-hero">
-            <div>
-              <h2 data-i18n="routesHeroTitle">📖 제주버스 전체노선 · 디지털 노선책자</h2>
-              <p data-i18n="routesHeroDesc">불편한 엑셀·PDF 다운로드 없이 제주 전 노선, 정류장, 요금·환승 정보를 한눈에 검색하세요.</p>
-            </div>
-            <div class="stat-badges" id="routesHeroStats"></div>
-          </div>
-
-          <div class="chip-row wrap" style="margin-bottom:14px;">
-            <button class="pill active" data-rmode="bis" data-i18n="modeBisRoutes" onclick="setRoutesMode('bis')">🚌 BIS 전체노선 (실시간 연동)</button>
-            <button class="pill" data-rmode="booklet" data-i18n="modeBooklet" onclick="setRoutesMode('booklet')">📚 노선책자 분류표</button>
-            <button class="pill" data-rmode="fares" data-i18n="modeFares" onclick="setRoutesMode('fares')">💳 요금·환승·할인 안내</button>
-            <a class="pill" id="officialBookletLink" href="https://bus.jeju.go.kr/publicTrafficInformation/downloadBook/line" target="_blank" rel="noopener" style="text-decoration:none;border-color:#ff6b00;color:#e05a00;" data-i18n="officialPdf">⬇️ 공식 노선책자 PDF</a>
-          </div>
-
-          <div id="routesPageContent"></div>
-          <footer class="page-source-footer" data-source-footer="full"></footer>
-        </div>
-      </div>
-    </section>
-
-    <!-- 3. SMART NO-EXCEL TIMETABLE VIEWER -->
+    <!-- 2. SMART NO-EXCEL TIMETABLE VIEWER -->
     <section id="view-timetable" class="view-section">
       <div class="page-scroll">
         <div class="page-container">
-          <div class="page-hero">
+          <div class="page-top-bar">
             <div>
-              <h2 data-i18n="ttHeroTitle">🕒 제주버스 스마트 시간표 (엑셀 없이 바로보기)</h2>
-              <p data-i18n="ttHeroDesc">공식 시간표 엑셀을 자동 분석해 모바일에서도 보기 편한 정류장별 출발시간과 다음 버스 카운트다운을 제공합니다.</p>
+              <h2 data-i18n="ttHeroTitle">🕒 제주버스 시간표</h2>
+              <p data-i18n="ttHeroDesc">엑셀 없이 바로 보는 220개 노선 시간표 · 다음 출발 카운트다운</p>
             </div>
-            <div class="stat-badges">
-              <div class="stat-badge"><strong id="ttGroupCount">220</strong><span data-i18n="statTtGroups">시간표 노선군</span></div>
-              <div class="stat-badge"><strong id="liveClock">--:--</strong><span data-i18n="statNowTime">현재 제주시각</span></div>
+            <div class="live-clock-pill">
+              <span data-i18n="statNowTime">제주</span>
+              <strong id="liveClock">--:--</strong>
             </div>
           </div>
 
@@ -125,7 +134,7 @@
           <div class="timetable-layout">
             <div class="tt-sidebar">
               <div class="search-box" style="margin-bottom:8px;">
-                <input type="text" class="search-input" id="ttSearchInput" placeholder="노선번호 검색 (예: 101, 201, 360, 600, 810)" oninput="renderTimetableSidebar()" />
+                <input type="text" class="search-input" id="ttSearchInput" placeholder="노선번호 검색 (예: 101, 201, 360, 600)" oninput="renderTimetableSidebar()" />
               </div>
               <div class="tt-list" id="ttRouteList"></div>
             </div>
@@ -134,7 +143,7 @@
               <div class="empty-state">
                 <div class="emoji">🕒</div>
                 <strong data-i18n="ttEmptyTitle">노선을 선택하면 엑셀 없이 바로 시간표가 표시됩니다</strong>
-                <p data-i18n="ttEmptySub">왼쪽(모바일은 위)에서 급행·간선·지선·리무진·심야 노선을 선택해 보세요.</p>
+                <p data-i18n="ttEmptySub">급행·간선·지선·공항리무진·심야 노선을 선택해 보세요.</p>
               </div>
             </div>
           </div>
@@ -143,79 +152,50 @@
       </div>
     </section>
 
-    <!-- 4. BUS COMPANIES DIRECTORY -->
-    <section id="view-companies" class="view-section">
+    <!-- 3. SAVED & INFO HUB (Favorites / All Routes / Fares / Operators consolidated cleanly) -->
+    <section id="view-hub" class="view-section">
       <div class="page-scroll">
         <div class="page-container">
-          <div class="page-hero">
+          <div class="page-top-bar">
             <div>
-              <h2 data-i18n="compHeroTitle">🏢 제주 운수업체별 버스노선 현황</h2>
-              <p data-i18n="compHeroDesc">운수업체 연락처(모바일 바로 전화)와 담당 노선을 확인하고, 노선번호를 눌러 지도·실시간 위치·시간표로 바로 이동하세요.</p>
-            </div>
-            <div class="stat-badges">
-              <div class="stat-badge"><strong id="compCountBadge">11</strong><span data-i18n="statCompanies">운수업체·공영버스</span></div>
+              <h2 data-i18n="hubHeroTitle">⭐ 저장 · 제주버스 안내</h2>
+              <p data-i18n="hubHeroDesc">즐겨찾기, 전체 노선·요금·환승, 운수업체 정보를 한곳에서 확인하세요.</p>
             </div>
           </div>
 
-          <div class="search-box" style="max-width:440px;margin-bottom:14px;">
-            <input type="text" class="search-input" id="compSearchInput" placeholder="업체명 또는 노선번호 검색 (예: 삼영교통, 360, 101)" oninput="renderCompaniesView()" />
+          <div class="hub-segment" role="tablist">
+            <button class="hub-seg-btn active" data-hub="favorites" data-i18n="hubTabFav" onclick="switchHubTab('favorites')">⭐ 즐겨찾기</button>
+            <button class="hub-seg-btn" data-hub="routes" data-i18n="hubTabRoutes" onclick="switchHubTab('routes')">📖 전체노선</button>
+            <button class="hub-seg-btn" data-hub="fares" data-i18n="hubTabFares" onclick="switchHubTab('fares')">💳 요금·환승</button>
+            <button class="hub-seg-btn" data-hub="companies" data-i18n="hubTabComp" onclick="switchHubTab('companies')">🏢 운수업체</button>
           </div>
 
-          <div class="grid-cards" id="companiesGrid"></div>
-          <footer class="page-source-footer" data-source-footer="compact"></footer>
-        </div>
-      </div>
-    </section>
-
-    <!-- 5. FAVORITES -->
-    <section id="view-favorites" class="view-section">
-      <div class="page-scroll">
-        <div class="page-container">
-          <div class="page-hero">
-            <div>
-              <h2 data-i18n="favHeroTitle">⭐ 내 즐겨찾기 노선 · 정류소</h2>
-              <p data-i18n="favHeroDesc">자주 이용하는 출퇴근·통학 노선과 정류소를 저장해 한 번의 탭으로 실시간 도착과 버스 위치를 확인하세요.</p>
-            </div>
-          </div>
-          <div id="favoritesContent"></div>
-          <footer class="page-source-footer" data-source-footer="compact"></footer>
+          <div id="hubContent"></div>
+          <footer class="page-source-footer" data-source-footer="full"></footer>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- MOBILE BOTTOM NAVIGATION -->
+  <!-- MOBILE BOTTOM NAVIGATION (4 clean tabs, iOS safe-area aware, flex-shrink: 0 so NEVER cut off!) -->
   <nav class="mobile-bottom-nav" aria-label="모바일 하단 메뉴">
-    <button class="m-nav-btn active" data-view="map" onclick="switchView('map')"><span class="ico">🗺️</span><span data-i18n="mNavMap">지도·검색</span></button>
-    <button class="m-nav-btn" data-view="routes" onclick="switchView('routes')"><span class="ico">📖</span><span data-i18n="mNavRoutes">전체노선</span></button>
-    <button class="m-nav-btn" data-view="timetable" onclick="switchView('timetable')"><span class="ico">🕒</span><span data-i18n="mNavTimetable">시간표</span></button>
-    <button class="m-nav-btn" data-view="companies" onclick="switchView('companies')"><span class="ico">🏢</span><span data-i18n="mNavCompanies">운수업체</span></button>
-    <button class="m-nav-btn" data-view="favorites" onclick="switchView('favorites')"><span class="ico">⭐</span><span data-i18n="mNavFavorites">즐겨찾기</span></button>
+    <button class="m-nav-btn active" data-view="map" onclick="switchView('map')">
+      <span class="ico">🗺️</span>
+      <span class="lbl" data-i18n="mNavMap">지도</span>
+    </button>
+    <button class="m-nav-btn" data-view="trip" onclick="switchView('trip')">
+      <span class="ico">🧭</span>
+      <span class="lbl" data-i18n="mNavTrip">길찾기</span>
+    </button>
+    <button class="m-nav-btn" data-view="timetable" onclick="switchView('timetable')">
+      <span class="ico">🕒</span>
+      <span class="lbl" data-i18n="mNavTimetable">시간표</span>
+    </button>
+    <button class="m-nav-btn" data-view="hub" onclick="switchView('hub')">
+      <span class="ico">⭐</span>
+      <span class="lbl" data-i18n="mNavHub">저장·안내</span>
+    </button>
   </nav>
-
-  <!-- TAGO API KEY SETTINGS MODAL -->
-  <div class="gas-modal-backdrop" id="gasModalBackdrop" onclick="if(event.target===this)closeGasModal()">
-    <div class="gas-modal">
-      <div class="gas-modal-head">
-        <h3>📡 실시간 버스 API 설정 (국토교통부 TAGO)</h3>
-        <button class="icon-btn" onclick="closeGasModal()">✕</button>
-      </div>
-      <div class="gas-steps">
-        <div style="font-weight:800;color:var(--text);margin-bottom:4px;">서버 없이 브라우저에서 제주도 실시간 버스 GPS·도착정보를 직접 수신합니다</div>
-        <div>· 제공 API: 국토교통부 TAGO 버스위치정보 · 버스도착정보 (제주도 <code>cityCode=39</code>)</div>
-        <div>· 별도 인증키로 교체하려면 아래에 공공데이터포털 일반 인증키를 입력하세요.</div>
-      </div>
-
-      <label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:6px;">공공데이터포털 TAGO 인증키 (선택 — 기본 연동됨)</label>
-      <input type="text" class="search-input" id="gasUrlInput" placeholder="공공데이터포털 인증키 입력 (비우면 기본 키 사용)" />
-      <div class="gas-status-msg" id="gasStatusMsg"></div>
-
-      <div class="btn-row" style="margin-top:12px;">
-        <button class="icon-btn primary" style="flex:1;justify-content:center;" onclick="saveAndTestTagoKey()">✅ 연결 테스트 & 저장</button>
-        <button class="icon-btn" onclick="resetTagoKey()">기본값 복원</button>
-      </div>
-    </div>
-  </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="/static/i18n.js"></script>
